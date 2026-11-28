@@ -242,6 +242,9 @@ A row inside a swipe wrapper (`Slidable`, `Dismissible`) keeps its own
 handle: tap it, or reveal its actions with `{method:'swipe', args:['left'],
 params:{target: handle, distance: 150}}` and tap the action from the next scene.
 A row covered by a floating button has no handle until it is scrolled clear.
+A control lying under another control (an empty calendar slot under a booking
+card) is never named after the text of the control over it, and a tap on it
+is refused as covered (`occluded`): tap the control on top, by its own handle.
 A swipe that moves nothing fails with `swipe_no_effect` (its `target` names
 the widget it landed on): observe, reconcile, bring the row into view and
 swipe the row's own handle.

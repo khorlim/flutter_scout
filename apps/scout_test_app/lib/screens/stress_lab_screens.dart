@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/scout_painters.dart';
@@ -1622,6 +1623,231 @@ class _ExpansionScreenState extends State<ExpansionScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// 15. Day grid — booking cards drawn over the empty slots of a calendar day,
+// the way TunaiPro's appointment day sheet lays them out.
+// =============================================================================
+/// Each staff column is a stack: a column of empty slot buttons with no text,
+/// and over them a booking card spanning several slots. The card can be held
+/// to drag (a translucent long-press detector around it), as the real sheet's
+/// cards can. A slot under a card cannot be tapped; the card can.
+///
+/// Above the grid, an insight card: a whole-card button whose last line names
+/// the step to take ("See who to call").
+class DayGridScreen extends StatefulWidget {
+  const DayGridScreen({super.key});
+
+  @override
+  State<DayGridScreen> createState() => _DayGridScreenState();
+}
+
+class _DayGridScreenState extends State<DayGridScreen> {
+  static const _slotHeight = 60.0;
+  static const _columnWidth = 150.0;
+  static const _times = ['10:00', '10:15', '10:30', '10:45', '11:00', '11:15'];
+  static const _staff = ['Priya Nair', 'Testing Khor', 'Jason Lim'];
+  String _status = 'idle';
+
+  void _set(String status) => setState(() => _status = status);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Day grid'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(26),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 16, bottom: 6),
+              child: Text(
+                'Status: $_status',
+                key: const ValueKey('day_grid_status'),
+              ),
+            ),
+          ),
+        ),
+      ),
+      body: ListView(
+        key: const ValueKey('day_grid_scroll'),
+        padding: const EdgeInsets.all(12),
+        children: [
+          SizedBox(
+            width: 260,
+            child: _RawPressable(
+              onTap: () => _set('opened lapsed members'),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.circle, size: 8),
+                        SizedBox(width: 4),
+                        Text('ACT NOW'),
+                      ],
+                    ),
+                    const Text('72'),
+                    const Text("members haven't been back in 3-12 months"),
+                    const Divider(),
+                    Row(
+                      children: const [
+                        Expanded(child: Text('See who to call')),
+                        Icon(Icons.chevron_right),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                children: [
+                  const SizedBox(height: 32),
+                  for (final time in _times)
+                    SizedBox(height: _slotHeight, width: 56, child: Text(time)),
+                ],
+              ),
+              for (final staff in _staff)
+                Column(
+                  children: [
+                    SizedBox(height: 32, child: Text(staff)),
+                    _column(staff),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _column(String staff) {
+    final booked = staff == 'Testing Khor';
+    return RepaintBoundary(
+      child: Stack(
+        children: [
+          Column(
+            children: [
+              for (final time in _times)
+                Padding(
+                  padding: const EdgeInsets.all(1),
+                  child: SizedBox(
+                    height: _slotHeight - 2,
+                    width: _columnWidth - 2,
+                    child: _RawPressable(
+                      color: const Color(0xFFF2F2F7),
+                      onTap: () => _set('new booking $staff $time'),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (booked)
+            Positioned(
+              top: _slotHeight,
+              child: _HoldToDrag(
+                child: SizedBox(
+                  width: _columnWidth,
+                  height: _slotHeight * 4,
+                  child: _RawPressable(
+                    color: const Color(0xFFFFD0CC),
+                    onTap: () => _set('opened AI Smoke 1128-2111'),
+                    child: const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('AI Smoke 1128-2111'),
+                          Text('10:15AM - 11:15AM'),
+                          Text('Deep Tissue Massage'),
+                          Divider(),
+                          Text('AI smoke 1128-2111'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A pressable built on raw pointers, a target only through its Semantics,
+/// with the wrapper layers a press-effect card puts between the two.
+class _RawPressable extends StatelessWidget {
+  const _RawPressable({required this.onTap, required this.child, this.color});
+
+  final VoidCallback onTap;
+  final Widget child;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content = child;
+    for (var i = 0; i < 20; i++) {
+      content = Padding(padding: EdgeInsets.zero, child: content);
+    }
+    return Semantics(
+      button: true,
+      onTap: onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerUp: (_) => onTap(),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color ?? const Color(0xFFE8F0FE),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A hold lifts the child to drag it; a tap still reaches the child.
+class _HoldToDrag extends StatelessWidget {
+  const _HoldToDrag({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: {
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(
+                duration: const Duration(milliseconds: 400),
+              ),
+              (recognizer) => recognizer.onLongPressStart = (_) {},
+            ),
+      },
+      child: AnimatedOpacity(
+        opacity: 1,
+        duration: const Duration(milliseconds: 150),
+        child: child,
       ),
     );
   }

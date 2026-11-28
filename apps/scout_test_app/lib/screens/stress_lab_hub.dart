@@ -87,6 +87,13 @@ final List<_Destination> _destinations = [
     builder: (_) => const PaymentSheetScreen(),
   ),
   _Destination(
+    id: 'day_grid',
+    title: 'Day grid',
+    subtitle: 'Booking cards over empty slots; an insight card',
+    icon: Icons.calendar_view_day,
+    builder: (_) => const DayGridScreen(),
+  ),
+  _Destination(
     id: 'ambiguity',
     title: 'Ambiguity hell',
     subtitle: 'Many identical labels; mixed keys',

@@ -154,6 +154,139 @@ void main() {
     );
   });
 
+  testWidgets('a control under another control does not take the name of '
+      'the text drawn over it', (tester) async {
+    FlutterScoutHelper.ensureRegistered();
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 150,
+              // A calendar column: four empty slots, and over them a booking
+              // card as tall as all four, each of its lines inside one slot.
+              child: Stack(
+                children: [
+                  Column(
+                    children: [
+                      for (var i = 0; i < 4; i++)
+                        SizedBox(
+                          height: 60,
+                          child: _pressable(child: const SizedBox.expand()),
+                        ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 0,
+                    width: 150,
+                    height: 240,
+                    child: Semantics(
+                      button: true,
+                      onTap: () {},
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerUp: (_) => opened++,
+                        child: _deep(
+                          const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(height: 60, child: Text('Mei Ling')),
+                              SizedBox(height: 60, child: Text('11:00AM')),
+                              SizedBox(height: 60, child: Text('Massage')),
+                              SizedBox(height: 60, child: Text('Remark')),
+                            ],
+                          ),
+                          22,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final runtime = FlutterScoutHelper.debugRuntime;
+    final controls = runtime.debugSnapshot().interactables;
+    final ids = [for (final node in controls) node.id];
+    // The card alone carries its name; no slot is named after one of its
+    // lines.
+    final card = controls.singleWhere((node) => node.id == 'btn.mei_ling');
+    expect(card.rect!.height, 240, reason: '$ids');
+    expect(
+      ids.where(
+        (id) => RegExp('mei_ling_|11_00am|massage|remark').hasMatch(id),
+      ),
+      isEmpty,
+      reason: '$ids',
+    );
+    expect(runtime.debugResolveTarget('btn.mei_ling')['status'], 'unique');
+
+    final tap = await tester.runAsync(
+      () => runtime.debugTapTarget('btn.mei_ling'),
+    );
+    await tester.pump();
+    expect(tap?['ok'], isTrue, reason: '$tap');
+    expect(opened, 1);
+
+    // A slot under the card is still refused as covered.
+    final slot = controls.firstWhere((node) => node.rect!.height == 60);
+    expect(runtime.debugResolveTarget(slot.id)['status'], 'occluded');
+  });
+
+  testWidgets('a control still takes the name of text it lies over or '
+      'under when no other control draws that text', (tester) async {
+    FlutterScoutHelper.ensureRegistered();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              // A tappable layered over a label.
+              const Positioned(left: 20, top: 20, child: Text('Layered')),
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 160,
+                height: 60,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                ),
+              ),
+              // A label painted over a tappable, in no control of its own.
+              Positioned(
+                left: 0,
+                top: 100,
+                width: 160,
+                height: 60,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                ),
+              ),
+              const Positioned(left: 20, top: 120, child: Text('Painted over')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final ids = [
+      for (final node
+          in FlutterScoutHelper.debugRuntime.debugSnapshot().interactables)
+        node.id,
+    ];
+    expect(ids, containsAll(<String>['tap.layered', 'tap.painted_over']));
+  });
+
   testWidgets('a same-named control appearing earlier on screen does not '
       'take the handle of the control that had it', (tester) async {
     FlutterScoutHelper.ensureRegistered();

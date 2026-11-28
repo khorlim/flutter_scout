@@ -18,6 +18,14 @@
   does not answer to the label of an option inside it, and a control the
   app named does not take the text beside it (the next redeem option's
   "10 pts") as an intent alias.
+* A control under another control no longer takes the name of the text
+  drawn over it. A calendar's empty slot buttons lie under a booking card
+  that spans them, each slot behind one line of the card: a slot took the
+  card's name (`btn.ai_smoke_1128_2111`, the card itself `_2`), so a tap on
+  the card's handle was refused with "Visible sample points are intercepted
+  by another render object". The card now holds its name alone, the slots
+  under it stay unnamed (`btn.semantics_N`) and are still refused as
+  covered. Text no control draws still names the control under or over it.
 
 * Rendering no longer trusts Flutter's lifecycle alone on macOS. Every
   observation carries `rendering.host` (all displays asleep, session lock

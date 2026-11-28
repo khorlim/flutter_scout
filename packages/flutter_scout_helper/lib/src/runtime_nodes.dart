@@ -1765,7 +1765,7 @@ extension _RuntimeNodes on FlutterScoutRuntime {
             !_isStateControlWidgetType(node.widgetType) &&
             (node.label == null ||
                 node.id == '${node.kind}.${_slug(node.widgetType)}'))
-          _inferActionableLabel(node, textNodes)
+          _inferActionableLabel(node, textNodes, nodes)
         else
           node,
     ];
@@ -1828,7 +1828,11 @@ extension _RuntimeNodes on FlutterScoutRuntime {
     );
   }
 
-  ScoutNode _inferActionableLabel(ScoutNode node, List<ScoutNode> textNodes) {
+  ScoutNode _inferActionableLabel(
+    ScoutNode node,
+    List<ScoutNode> textNodes,
+    List<ScoutNode> allNodes,
+  ) {
     final rect = node.rect;
     if (rect == null || rect.width <= 0 || rect.height <= 0) return node;
     final viewportArea = _logicalSize().width * _logicalSize().height;
@@ -1863,7 +1867,20 @@ extension _RuntimeNodes on FlutterScoutRuntime {
       for (final textNode in contained)
         if (_renderWithin(textNode._renderObject, node._renderObject)) textNode,
     ];
-    if (own.isNotEmpty) contained = own;
+    if (own.isNotEmpty) {
+      contained = own;
+    } else {
+      // Nor does a control take the text of another control drawn over it.
+      // A calendar's empty slots lie under a booking card that spans them:
+      // each slot covers one of the card's lines, so a slot took the card's
+      // name and handle, and a tap on that handle was refused as covered
+      // while the card itself went by `_2`.
+      contained = [
+        for (final textNode in contained)
+          if (!_textBelongsToControlAbove(node, textNode, allNodes)) textNode,
+      ];
+      if (contained.isEmpty) return node;
+    }
 
     contained.sort((a, b) {
       final actionRank = _actionLabelRank(
@@ -1886,6 +1903,25 @@ extension _RuntimeNodes on FlutterScoutRuntime {
       label: label,
       confidence: 0.86,
     );
+  }
+
+  /// Whether [text] is drawn by another control that lies over [node]: a tap
+  /// on the text reaches that control and never [node].
+  bool _textBelongsToControlAbove(
+    ScoutNode node,
+    ScoutNode text,
+    List<ScoutNode> allNodes,
+  ) {
+    final point = text.suggestedTapPoint;
+    final nodeRender = node._renderObject;
+    if (!text.hitTestable || point == null || nodeRender == null) return false;
+    if (_hitTestPathContainsRenderObject(point, nodeRender)) return false;
+    for (final other in allNodes) {
+      if (identical(other, node)) continue;
+      if (other.kind != 'btn' && other.kind != 'tap') continue;
+      if (_renderWithin(text._renderObject, other._renderObject)) return true;
+    }
+    return false;
   }
 
   bool _isUsefulActionLabel(String label) {
