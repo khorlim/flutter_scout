@@ -258,6 +258,13 @@ expectation parameters, safety overrides, file input, capture and screenshots.
 Pass sensitive input through JSON stdin, never process arguments. Standalone
 interaction commands and alternate transports are removed, not fallback paths.
 
+`dismiss` is judged by its target, not by `ok` alone: read
+`dismissal.{target, means, targetGone, closed, topAfter}`. `dismiss_not_closed`
+means the input was sent and the target is still on screen (reconcile, then
+decide); `no_safe_dismiss` and `nothing_to_dismiss` sent nothing. Dismiss is
+never retried and never falls back to tapping a control or a guessed point;
+`dismissal.closeControls` only lists handles for your own explicit decision.
+
 Use query(method, params, args) for focused read-only inspect, where, locate,
 bounds, drag-status and system-dialog (a fresh native dialog probe). For example query('locate', {text: 'Save'}) or
 query('inspect', {sections: 'interactables,scrollables'}). A scene shows up

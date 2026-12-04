@@ -147,10 +147,20 @@ void main() {
     expect(find.text('Copy'), findsOneWidget);
 
     final runtime = FlutterScoutHelper.debugRuntime;
-    final result = await tester.runAsync(runtime.debugDismiss);
+    // Frames keep coming, as on a device, so the closed toolbar is gone
+    // before dismiss checks it.
+    Map<String, Object?>? result;
+    runtime
+        .debugDismiss(const {'waitMs': '1500', 'lateWaitMs': '0'})
+        .then((value) => result = value);
+    for (var i = 0; i < 600 && result == null; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     await tester.pumpAndSettle();
     expect(result?['ok'], isTrue, reason: '$result');
-    expect(result?['strategy'], 'closed_context_menu');
+    final dismissal = result?['dismissal'] as Map?;
+    expect(dismissal?['means'], 'closed_context_menu');
+    expect(dismissal?['targetGone'], isTrue);
     expect(find.text('Copy'), findsNothing);
     expect(find.byType(SelectableText), findsOneWidget);
   });

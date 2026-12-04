@@ -24,6 +24,7 @@ part 'driving_overlay.dart';
 part 'models.dart';
 part 'runtime_annotations.dart';
 part 'runtime_actions.dart';
+part 'runtime_dismiss.dart';
 part 'runtime_privacy.dart';
 part 'runtime_timings.dart';
 part 'runtime_rendering.dart';
@@ -806,13 +807,13 @@ class FlutterScoutRuntime {
     return jsonDecode(response.result!) as Map<String, Object?>;
   }
 
-  /// Test-only: run `dismiss` through the production handler.
+  /// Test-only: run `dismiss` through the production handler, with no
+  /// settling wait unless [params] give one.
   @visibleForTesting
-  Future<Map<String, Object?>> debugDismiss() async {
-    final response = await _handleDismiss('debugDismiss', const {
-      'waitMs': '0',
-      'lateWaitMs': '0',
-    });
+  Future<Map<String, Object?>> debugDismiss([
+    Map<String, String> params = const {'waitMs': '0', 'lateWaitMs': '0'},
+  ]) async {
+    final response = await _handleDismiss('debugDismiss', params);
     return jsonDecode(response.result!) as Map<String, Object?>;
   }
 
@@ -1108,10 +1109,11 @@ class FlutterScoutRuntime {
     };
   }
 
-  /// Test-only: the close control that `dismiss` would tap when no route
-  /// pops.
+  /// Test-only: the first close-like control `dismiss` offers the caller
+  /// when it cannot close the top surface itself (it never taps one).
   @visibleForTesting
-  String? debugCloseControlId() => _findCloseControl(_snapshot())?.id;
+  String? debugCloseControlId() =>
+      _closeControlCandidates(_snapshot()).firstOrNull;
 
   /// Test-only view of the navigator that owns the current full-view modal.
   @visibleForTesting
