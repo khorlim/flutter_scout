@@ -26,6 +26,7 @@ const Map<String, bool> _scoutProtocolCapabilities = <String, bool>{
   'liveRenderingGuardV1': true,
   'headlessDriveV1': true,
   'targetFreshnessV1': true,
+  'pointFreshnessV1': true,
   'overlayExplicitOptInV1': true,
   'strictTypedParametersV1': true,
   'boundedHelperRequestsV1': true,
@@ -98,6 +99,9 @@ const Set<String> _commonProtocolParameters = <String>{
   // targetFreshnessV1: exact handles whose unchanged nodes let a mutation
   // pass a newer state generation (background churn after preflight).
   'freshTargets',
+  // pointFreshnessV1: a coordinate tap's logical point and the snapshot it
+  // was decided on; it dispatches only if what lies at the point is the same.
+  'freshPoint',
   'idempotencyKey',
   'runtimeInstanceId',
   'expectedStateGeneration',
@@ -144,6 +148,8 @@ class _RequestContext {
   bool handlerEntered = false;
   // Set when a newer state generation was accepted for unchanged targets.
   Map<String, Object?>? targetFreshness;
+  // Set when a coordinate tap's point was proved unchanged since its decision.
+  Map<String, Object?>? pointFreshness;
   // The work this mutation's pointer input started (runtime_input_work.dart).
   _InputWorkTracker? inputWork;
 }
@@ -800,7 +806,28 @@ extension _RuntimeProtocol on FlutterScoutRuntime {
       );
     }
     final expectedGeneration = int.parse(params['expectedStateGeneration']!);
-    if (expectedGeneration != current.stateGeneration) {
+    final freshPoint = params['freshPoint'];
+    // A coordinate tap is checked against the snapshot it was decided on,
+    // which may be older than the preflight one, so always.
+    final point = freshPoint == null
+        ? null
+        : _freshPointChange(freshPoint, current);
+    if (point != null && point.reason != null) {
+      return _fail(
+        'stale_state_generation',
+        'What lies at the tap point changed since the decision: '
+            '${point.reason}.',
+        extra: {
+          'expectedStateGeneration': expectedGeneration,
+          'actualStateGeneration': current.stateGeneration,
+          'actualSnapshotId': current.snapshotId,
+          'staleReason': 'at the tap point: ${point.reason}',
+          'pointChange': point.facts,
+        },
+      );
+    }
+    if (point != null) context.pointFreshness = point.facts;
+    if (expectedGeneration != current.stateGeneration && point == null) {
       final freshTargets = params['freshTargets'];
       final changed = freshTargets == null
           ? null
@@ -836,6 +863,149 @@ extension _RuntimeProtocol on FlutterScoutRuntime {
 
     _boundRunId ??= requestRunId;
     return null;
+  }
+
+  /// Whether what lies at a coordinate tap's point is unchanged between the
+  /// snapshot the tap was decided on and [current]. [encoded] is
+  /// `{"x","y","snapshotId"}` in logical pixels. The same screen, surface
+  /// and field values are required, and the same controls, fields and texts
+  /// must cover the point, each identical (identity, label, geometry,
+  /// state); the app's hit test at the point must also reach the innermost
+  /// control there now. `reason` is null when it holds; `facts` names what
+  /// was and is at the point either way, so a refusal says what changed.
+  ({String? reason, Map<String, Object?> facts}) _freshPointChange(
+    String encoded,
+    ScoutSnapshot current,
+  ) {
+    double? x;
+    double? y;
+    String? decided;
+    try {
+      final decoded = jsonDecode(encoded);
+      if (decoded is Map) {
+        final dx = decoded['x'];
+        final dy = decoded['y'];
+        final id = decoded['snapshotId'];
+        if (dx is num && dy is num && dx.isFinite && dy.isFinite) {
+          x = dx.toDouble();
+          y = dy.toDouble();
+        }
+        if (id is String && id.isNotEmpty) decided = id;
+      }
+    } on FormatException {
+      x = null;
+    }
+    if (x == null || y == null || decided == null) {
+      return (
+        reason: 'freshPoint is not {x, y, snapshotId}',
+        facts: const <String, Object?>{},
+      );
+    }
+    final point = Offset(x, y);
+    ScoutSnapshot? observed;
+    for (final record in _navigationState.history.reversed) {
+      if (record.runtimeInstanceId == _runtimeInstanceId &&
+          record.snapshot.snapshotId == decided) {
+        observed = record.snapshot;
+        break;
+      }
+    }
+    List<ScoutNode> at(ScoutSnapshot snapshot) => [
+      for (final node in [
+        ...snapshot.interactables,
+        ...snapshot.fields,
+        ...snapshot.textTargets,
+      ])
+        if (node.visibleRect?.contains(point) == true) node,
+    ];
+    Map<String, Object?> brief(ScoutNode node) => {
+      'id': node.id,
+      'kind': node.kind,
+      if (node.label != null) 'label': node.label,
+      if (node.instance != null) 'instance': node.instance,
+      'rect': [
+        node.rect?.left,
+        node.rect?.top,
+        node.rect?.width,
+        node.rect?.height,
+      ],
+      if (!node.enabled) 'enabled': false,
+      if (!node.hitTestable) 'hitTestable': false,
+    };
+    final now = at(current);
+    final facts = <String, Object?>{
+      'point': [x, y],
+      'decidedSnapshotId': decided,
+      'currentSnapshotId': current.snapshotId,
+      'atPointNow': [for (final node in now.take(6)) brief(node)],
+    };
+    if (observed == null) {
+      return (
+        reason: 'the decided snapshot is no longer retained',
+        facts: facts,
+      );
+    }
+    final was = at(observed);
+    facts['atPointDecided'] = [for (final node in was.take(6)) brief(node)];
+    final sameSurfaceInstance =
+        observed.activeSurface?['instance'] is int &&
+        observed.activeSurface?['instance'] ==
+            current.activeSurface?['instance'] &&
+        observed.activeSurface?['kind'] == current.activeSurface?['kind'];
+    if (observed.routeGuess != current.routeGuess ||
+        (!sameSurfaceInstance && observed.screen != current.screen)) {
+      return (reason: 'the screen changed', facts: facts);
+    }
+    String surface(ScoutSnapshot snapshot) => jsonEncode([
+      for (final key in const ['kind', 'label', 'screen', 'source'])
+        snapshot.activeSurface?[key],
+    ]);
+    if (!sameSurfaceInstance && surface(observed) != surface(current)) {
+      return (reason: 'the active surface changed', facts: facts);
+    }
+    String fieldValues(ScoutSnapshot snapshot) => jsonEncode({
+      for (final field in snapshot.fields) field.id: field.serializedValue,
+    });
+    if (fieldValues(observed) != fieldValues(current)) {
+      return (reason: 'field values changed', facts: facts);
+    }
+    String identity(List<ScoutNode> nodes) => jsonEncode(
+      [for (final node in nodes) node.toJson()]
+        ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b))),
+    );
+    if (identity(was) != identity(now)) {
+      return (
+        reason: 'the controls or texts at the point are not the same',
+        facts: facts,
+      );
+    }
+    // The innermost control at the point must still receive a pointer there.
+    double area(ScoutNode node) =>
+        node.visibleRect!.width * node.visibleRect!.height;
+    final controls = [
+      for (final node in [...current.interactables, ...current.fields])
+        if (node._renderObject != null &&
+            node.visibleRect?.contains(point) == true)
+          node,
+    ]..sort((a, b) => area(a).compareTo(area(b)));
+    if (controls.isNotEmpty) {
+      final innermost = controls.first;
+      final hit = _immediateHitTestEvidence(point, innermost._renderObject);
+      facts['hitTarget'] = innermost.id;
+      facts['hitPath'] = hit['path'];
+      if (hit['containsTarget'] != true) {
+        return (
+          reason: 'the hit test at the point no longer reaches ${innermost.id}',
+          facts: facts,
+        );
+      }
+    }
+    facts['status'] =
+        identical(observed, current) ||
+            observed.snapshotId == current.snapshotId
+        ? 'same_snapshot'
+        : 'point_unchanged';
+    return (reason: null, facts: facts);
   }
 
   /// Why the exact [encoded] targets (a JSON list of handles) may have
@@ -1379,6 +1549,7 @@ extension _RuntimeProtocol on FlutterScoutRuntime {
         context?.params['expectedStateGeneration'] ?? '',
       ),
       'targetFreshness': ?context?.targetFreshness,
+      'pointFreshness': ?context?.pointFreshness,
       'deadlineEpochMs': context?.deadlineEpochMs,
     };
   }
@@ -1879,6 +2050,7 @@ extension _RuntimeProtocol on FlutterScoutRuntime {
       'runtimeInstanceId': _runtimeInstanceId,
       'stateGeneration': payloadGeneration ?? _stateGeneration,
       'targetFreshness': ?context?.targetFreshness,
+      'pointFreshness': ?context?.pointFreshness,
       'result': result,
       'structuredError': null,
       'timings': <String, Object?>{

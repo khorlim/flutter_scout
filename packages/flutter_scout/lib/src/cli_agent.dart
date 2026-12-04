@@ -406,6 +406,7 @@ function run() {
           }
           hand._liveDecisionView = observed;
           hand._liveDecisionTargets = AgentSession.scopedTargets(action);
+          hand._liveDecisionPoint = AgentSession.scopedPoint(action);
           hand._liveDecisionAllowsUnrelated =
               action['allowUnrelatedChanges'] == true;
           hand._liveDecisionMaxItems = maximum;
@@ -472,6 +473,7 @@ function run() {
           } finally {
             hand._liveDecisionView = null;
             hand._liveDecisionTargets = null;
+            hand._liveDecisionPoint = null;
             hand._liveDecisionAllowsUnrelated = false;
             hand._agentRequiresLiveRendering = false;
           }

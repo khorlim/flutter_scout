@@ -105,6 +105,64 @@ class AgentSession {
     };
   }
 
+  /// The logical point of a coordinate tap (`params.x`/`params.y` with only
+  /// press options beside them), or null for any other action.
+  static ({double x, double y})? scopedPoint(AgentView action) {
+    final args = action['args'] ?? const <Object?>[];
+    final params = action['params'];
+    if (action['method'] != 'tap' || args is! List || args.isNotEmpty) {
+      return null;
+    }
+    if (params is! Map) return null;
+    final x = params['x'];
+    final y = params['y'];
+    if (x is! num || y is! num || !x.isFinite || !y.isFinite) return null;
+    if (!params.keys.every(
+      (key) => key == 'x' || key == 'y' || _tapPointParams.contains(key),
+    )) {
+      return null;
+    }
+    return (x: x.toDouble(), y: y.toDouble());
+  }
+
+  /// Why a coordinate tap decided on [decision] may no longer hold on
+  /// [current], or null when what is left to check is the point itself.
+  ///
+  /// The brief views carry no geometry, so what lies at the point is proved
+  /// by the app at dispatch against the decided snapshot (`freshPoint`):
+  /// the same controls, fields and texts at that point, identical, and the
+  /// app's hit test reaching the control there. Here the same rules as an
+  /// exact-handle tap apply to everything else: run, screen, surface,
+  /// rendering, errors and field values unchanged, and without
+  /// [allowUnrelatedChanges] only in-place text changes elsewhere.
+  static ({String reason, List<AgentView> changes})? pointStaleChange(
+    AgentView decision,
+    AgentView current, {
+    bool allowUnrelatedChanges = false,
+  }) {
+    if (decision['ok'] != true || current['ok'] != true) {
+      return (
+        reason: 'an observation was unavailable',
+        changes: _diff('ok', decision['ok'], current['ok']),
+      );
+    }
+    if (decision['interactables'] is! List ||
+        current['interactables'] is! List) {
+      return (reason: 'controls are unavailable', changes: const <AgentView>[]);
+    }
+    final shared = _sharedStateChange(decision, current);
+    if (shared != null) return shared;
+    final layout = _layoutChange(decision, current, const <String>{});
+    if (layout == null || allowUnrelatedChanges) return null;
+    return (
+      reason:
+          '${layout.reason} (add "allowUnrelatedChanges": true if that '
+          'change is unrelated to this tap; the app still checks that what '
+          'lies at the point is unchanged)',
+      changes: layout.changes,
+    );
+  }
+
   /// Whether [current] differs from [decision] only in ways that cannot
   /// affect an action on the exact [targets]; see [staleReason].
   static bool targetUnaffected(
@@ -936,26 +994,37 @@ class AgentSession {
 
   /// Returns the view the decision was made from. A stale revision is
   /// accepted only for an action scoped to exact observed handles when
-  /// [staleReason] finds nothing that may affect it; a rejection names why.
+  /// [staleReason] finds nothing that may affect it, or for a coordinate
+  /// tap ([point]) when [pointStaleChange] leaves only the point for the app
+  /// to prove at dispatch; a rejection names why.
   AgentView _authorize(
     int revision, [
     Set<String>? targets,
     bool allowUnrelatedChanges = false,
+    ({double x, double y})? point,
   ]) {
     if (_closed || _halt != null) throw _stoppedError();
     final decision = revision == _revision ? _view : _history[revision];
     if (revision != _revision) {
-      final stale = targets == null || decision == null || _view == null
+      final stale = decision == null || _view == null
           ? null
-          : staleChange(
+          : targets != null
+          ? staleChange(
               decision,
               _view!,
               targets,
               allowUnrelatedChanges: allowUnrelatedChanges,
-            );
-      final reason = targets == null
-          ? 'only an exact-handle tap, long-press, input or fill can use an '
-                'older revision'
+            )
+          : point != null
+          ? pointStaleChange(
+              decision,
+              _view!,
+              allowUnrelatedChanges: allowUnrelatedChanges,
+            )
+          : null;
+      final reason = targets == null && point == null
+          ? 'only an exact-handle tap, long-press, input or fill, or a '
+                'coordinate tap, can use an older revision'
           : decision == null || _view == null
           ? 'viewRevision $revision is no longer retained'
           : stale?.reason;
@@ -965,7 +1034,10 @@ class AgentSession {
           'viewRevision $revision is stale (now $_revision) and the change '
               'may affect this action: $reason; nothing dispatched. Decide '
               'again from the returned scene.',
-          nextStep: 'observe(), then act on scene.viewRevision',
+          // Every rejected hand request carries the current scene.
+          nextStep:
+              'decide again from the returned scene (viewRevision '
+              '$_revision); it is current, so no observe() is needed',
           details: {
             'observedRevision': revision,
             'currentRevision': _revision,
@@ -1432,6 +1504,7 @@ class AgentSession {
             revision,
             scopedTargets(action),
             action['allowUnrelatedChanges'] == true,
+            scopedPoint(action),
           );
     if (_acting != null || _unacknowledgedAction != null) {
       final id = _pendingAction ?? _unacknowledgedAction;

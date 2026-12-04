@@ -321,6 +321,16 @@ They go in `params.x` and `params.y` as numbers, never in `args`
 (`{method:'tap', params:{x:380, y:215, button:'secondary'}}`). Take them from
 an observed `rect`/`suggestedTapPoint`, not from a screenshot: a screenshot is
 in physical pixels and may be scaled for display.
+A coordinate tap may use an older `viewRevision` under the exact-handle rules
+below (in-place text changes only, or any unrelated change with
+`"allowUnrelatedChanges": true`), and the app then checks the point itself:
+the same controls, fields and texts must lie there as in the decided view,
+and its hit test must reach the innermost one (`pointFreshness` in the
+receipt). Otherwise it is refused, nothing sent, with `details.pointChange`
+(`atPointDecided`, `atPointNow`); a refusal's `nextStep` names the current
+revision, and the returned `scene` is current, so decide from it without
+another observe.
+
 Off-screen controls: a handle listed with `offscreen: true` is built but
 scrolled out of view, and a tap on it fails with `target_not_visible`. That
 error's `nextStep` and `details.suggestedActions[0].action` give the exact
@@ -342,8 +352,8 @@ expect flags, file input or capture flags in actions; these are rejected.
 
 Background churn: when a progress toast, clock or live list keeps changing
 the screen, an exact-handle action (tap, long-press, input or fill on an
-observed handle, or scroll/swipe with `params.target`) can add
-`"allowUnrelatedChanges": true` beside `method`. It still dispatches only if
+observed handle, or scroll/swipe with `params.target`) or a coordinate tap
+can add `"allowUnrelatedChanges": true` beside `method`. It still dispatches only if
 every target is unchanged, enabled and hit-testable on the same surface; the
 app's hit test then checks nothing covers it. A rejection names the cause in
 `details.staleReason` and lists each changed field with its observed and

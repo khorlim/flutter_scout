@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_scout_helper/flutter_scout_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +40,7 @@ void main() {
     FlutterScoutRuntime runtime,
     int generation, {
     String? freshTargets,
+    String? freshPoint,
   }) => {
     'schemaVersion': '1',
     'clientProtocolMin': '15',
@@ -50,6 +53,7 @@ void main() {
     'deadlineEpochMs':
         '${DateTime.now().add(const Duration(seconds: 5)).millisecondsSinceEpoch}',
     'freshTargets': ?freshTargets,
+    'freshPoint': ?freshPoint,
   };
 
   testWidgets('an unchanged exact target survives background churn after '
@@ -90,6 +94,64 @@ void main() {
       ((changed['structuredError'] as Map)['details'] as Map)['staleReason'],
       contains('btn.pay'),
     );
+  });
+
+  testWidgets('a coordinate tap survives background churn while what lies '
+      'at its point is unchanged; otherwise it names the change', (
+    tester,
+  ) async {
+    final runtime = FlutterScoutRuntime();
+    await tester.pumpWidget(MaterialApp(home: _Till(key: tillKey)));
+    final decided = runtime.debugSnapshot();
+    final pay = decided.interactables.singleWhere(
+      (node) => node.id == 'btn.pay',
+    );
+    final point = pay.visibleRect!.center;
+    final freshPoint = jsonEncode({
+      'x': point.dx,
+      'y': point.dy,
+      'snapshotId': decided.snapshotId,
+    });
+
+    Future<Map<String, Object?>> mutate() async => (await tester.runAsync(
+      () => runtime.debugProtocolMutation(
+        envelope(runtime, decided.stateGeneration, freshPoint: freshPoint),
+        () => {'dispatched': true},
+      ),
+    ))!;
+
+    // The clock ticks after the decision: nothing at the point changed.
+    tillKey.currentState!.tick();
+    await tester.pump();
+    expect(
+      runtime.debugSnapshot().stateGeneration,
+      isNot(decided.stateGeneration),
+    );
+    final kept = await mutate();
+    expect(kept['ok'], isTrue, reason: '$kept');
+    final proof = kept['pointFreshness']! as Map;
+    expect(proof['status'], 'point_unchanged');
+    expect(proof['hitTarget'], 'btn.pay');
+    expect(proof['decidedSnapshotId'], decided.snapshotId);
+
+    // The control at the point changes: refused, naming before and after.
+    tillKey.currentState!.relabel('Void');
+    await tester.pump();
+    final refused = await mutate();
+    final error = refused['structuredError']! as Map;
+    expect(error['code'], 'stale_state_generation');
+    final details = error['details']! as Map;
+    expect(details['staleReason'], contains('tap point'));
+    final change = details['pointChange']! as Map;
+    expect(
+      (change['atPointDecided']! as List).map((n) => (n as Map)['id']),
+      contains('btn.pay'),
+    );
+    expect(
+      (change['atPointNow']! as List).map((n) => (n as Map)['id']),
+      contains('btn.void'),
+    );
+    expect(details['actualSnapshotId'], runtime.debugSnapshot().snapshotId);
   });
 
   testWidgets('a dialog keeps its surface instance while its guessed title '
