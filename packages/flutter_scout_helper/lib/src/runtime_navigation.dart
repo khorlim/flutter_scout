@@ -1242,6 +1242,34 @@ extension _RuntimeNavigation on FlutterScoutRuntime {
     return false;
   }
 
+  /// The nearest viewport above [from] (or [from] itself when [inclusive])
+  /// that [position] scrolls. A region's render object can be its own
+  /// viewport, so the outer step of a nested reveal starts above the inner
+  /// region: `RenderAbstractViewport.maybeOf` would return the inner
+  /// viewport again and measure the target against the wrong list.
+  RenderAbstractViewport? _viewportDrivenBy(
+    ScrollPosition position, {
+    required RenderObject from,
+    required bool inclusive,
+  }) {
+    RenderObject? current = inclusive ? from : from.parent;
+    RenderAbstractViewport? nearest;
+    while (current != null) {
+      if (current is RenderAbstractViewport) {
+        nearest ??= current;
+        if (current is RenderViewportBase &&
+            identical(current.offset, position)) {
+          return current;
+        }
+        // A viewport that is not a RenderViewportBase (a single-child
+        // scroll view) cannot be matched by offset: take it.
+        if (current is! RenderViewportBase) return current;
+      }
+      current = current.parent;
+    }
+    return nearest;
+  }
+
   /// The scroll regions on the active surface whose content holds [node],
   /// innermost first: the ones that can scroll it into view.
   List<_NavigationScrollRegion> _ancestorScrollRegions(
@@ -1382,7 +1410,13 @@ extension _RuntimeNavigation on FlutterScoutRuntime {
         var object = target;
         for (final region in ancestors) {
           final position = region.position;
-          final viewport = RenderAbstractViewport.maybeOf(object);
+          final viewport = position == null
+              ? null
+              : _viewportDrivenBy(
+                  position,
+                  from: object,
+                  inclusive: identical(object, target),
+                );
           final regionObject = region.element.renderObject;
           if (!target.attached ||
               position == null ||

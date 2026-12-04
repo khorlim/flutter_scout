@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_scout_helper/flutter_scout_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -199,6 +200,75 @@ void main() {
       expect(bounded['actionsUsed'], 0);
       expect(members.offset, closeTo(21 * 60 - 400, 0.5));
       expect(tapped, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'reveal reaches a row inside a non-scrolling group list nested in the '
+    'list that scrolls (a settings sidebar)',
+    (tester) async {
+      final runtime = FlutterScoutRuntime();
+      final sidebar = ScrollController();
+      addTearDown(sidebar.dispose);
+      Widget group(int g, int rows) => ListView(
+        // A group list that never scrolls on its own: max extent 0.
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        children: [
+          for (var i = 0; i < rows; i++)
+            SizedBox(
+              height: 56,
+              child: TextButton(
+                onPressed: () {},
+                child: Text('Group $g row $i'),
+              ),
+            ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 300,
+                height: 400,
+                child: ListView(
+                  key: const ValueKey('sidebar'),
+                  controller: sidebar,
+                  // Keep every group built while it is out of view.
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
+                  children: [
+                    for (var g = 0; g < 4; g++) ...[
+                      const SizedBox(height: 20),
+                      group(g, 4),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Group 3 row 2 sits at 4 * 20 + 3 * 224 + 2 * 56 = 864.
+      expect(
+        runtime.debugResolveTarget('btn.group_3_row_2')['status'],
+        'hidden',
+      );
+      final revealed = await _runReveal(tester, runtime, {
+        'target': 'btn.group_3_row_2',
+        'timeoutMs': '4000',
+      });
+      expect(revealed['ok'], isTrue, reason: '$revealed');
+      expect(revealed['strategy'], 'scroll_ancestors_to_target');
+      // The shortest move: the row's bottom meets the sidebar's bottom.
+      expect(sidebar.offset, closeTo(864 + 56 - 400, 0.5));
+      expect(
+        runtime.debugResolveTarget('btn.group_3_row_2')['status'],
+        'unique',
+      );
     },
   );
 
