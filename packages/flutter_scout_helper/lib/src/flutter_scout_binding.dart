@@ -1464,20 +1464,26 @@ class FlutterScoutRuntime {
         : null;
     final surfaceApplied =
         focusSurface && (surfaceRect != null || surfaceAnchorOrdinal != null);
+    // A surface that cannot take input yet still lists its own controls,
+    // each marked not hit-testable, rather than none at all.
+    final inputBlocked = snapshot.activeSurface?['input'] != null;
     final interactables = _nodesForSurface(
       snapshot.interactables,
       surfaceRect,
       surfaceAnchorOrdinal,
+      inputBlocked: inputBlocked,
     );
     final fields = _nodesForSurface(
       snapshot.fields,
       surfaceRect,
       surfaceAnchorOrdinal,
+      inputBlocked: inputBlocked,
     );
     final textTargets = _nodesForSurface(
       snapshot.textTargets,
       surfaceRect,
       surfaceAnchorOrdinal,
+      inputBlocked: inputBlocked,
     );
     final scrollables = focusSurface
         ? _scrollablesForSurface(
@@ -1835,6 +1841,7 @@ class FlutterScoutRuntime {
     if (surface['scoreKind'] != null) 'scoreKind': surface['scoreKind'],
     if (surface['provenance'] != null) 'provenance': surface['provenance'],
     if (surface['instance'] != null) 'instance': surface['instance'],
+    if (surface['input'] != null) 'input': surface['input'],
   };
 
   bool _sameStringLists(List<String> first, List<String> second) {
@@ -2180,12 +2187,13 @@ class FlutterScoutRuntime {
   List<ScoutNode> _nodesForSurface(
     List<ScoutNode> nodes,
     Rect? surfaceRect,
-    int? anchorOrdinal,
-  ) {
+    int? anchorOrdinal, {
+    bool inputBlocked = false,
+  }) {
     if (surfaceRect == null && anchorOrdinal == null) return nodes;
     return [
       for (final node in nodes)
-        if (node.hitTestable &&
+        if ((node.hitTestable || inputBlocked && anchorOrdinal != null) &&
             (anchorOrdinal == null ||
                 (node._treeOrdinal ?? -1) >= anchorOrdinal))
           if (surfaceRect == null)

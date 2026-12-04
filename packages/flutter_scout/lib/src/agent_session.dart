@@ -1789,7 +1789,15 @@ class AgentSession {
     }
   }
 
-  String _surface() => jsonEncode([_view?['screen'], _view?['activeSurface']]);
+  /// The screen and surface a watch compares. Whether the surface takes
+  /// input yet (`input`) is its state, not another surface.
+  String _surface() {
+    final surface = _view?['activeSurface'];
+    return jsonEncode([
+      _view?['screen'],
+      surface is Map ? (Map.of(surface)..remove('input')) : surface,
+    ]);
+  }
 
   /// Whether [value] is the exact label or handle of a listed interactable
   /// (a progress capsule may show only "45%" while its control is labelled

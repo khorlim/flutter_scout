@@ -16,6 +16,31 @@ enum _TargetResolutionStatus {
 
 enum _TargetSafety { mutate, focusedEditable, observeVisible, identify }
 
+/// An ancestor that keeps pointer input from a control.
+class _PointerBlock {
+  const _PointerBlock(this.widget, {required this.navigatorOwned});
+
+  /// `AbsorbPointer` (takes the pointer itself) or `IgnorePointer` (lets it
+  /// pass to whatever lies below).
+  final String widget;
+
+  /// The Navigator's own absorber, held from a navigation made between
+  /// frames until the app's next frame.
+  final bool navigatorOwned;
+
+  String get reason => navigatorOwned
+      ? 'The Navigator absorbs pointer input after a navigation made between '
+            'frames, until the app renders its next frame.'
+      : widget == 'AbsorbPointer'
+      ? 'An ancestor AbsorbPointer is absorbing pointer input to the control.'
+      : 'An ancestor IgnorePointer is ignoring pointer input to the control.';
+
+  Map<String, Object?> toJson() => {
+    'widget': widget,
+    if (navigatorOwned) 'owner': 'Navigator',
+  };
+}
+
 class _TargetCandidate {
   const _TargetCandidate({
     required this.node,
@@ -65,6 +90,7 @@ class _TargetResolution {
     this.match,
     this.immediateHitTest,
     this.reason,
+    this.inputBlockedBy,
   });
 
   final _TargetResolutionStatus status;
@@ -79,6 +105,9 @@ class _TargetResolution {
   final Map<String, Object?>? immediateHitTest;
   final String? reason;
 
+  /// The ancestor that keeps pointers from the control, when one does.
+  final _PointerBlock? inputBlockedBy;
+
   bool get isUnique => status == _TargetResolutionStatus.unique;
 
   Map<String, Object?> toJson() => {
@@ -91,6 +120,7 @@ class _TargetResolution {
     if (safePoint != null) 'safePoint': [safePoint!.dx, safePoint!.dy],
     if (immediateHitTest != null) 'immediateHitTest': immediateHitTest,
     if (reason != null) 'reason': reason,
+    if (inputBlockedBy case final block?) 'inputBlockedBy': block.toJson(),
     if (candidates.isNotEmpty)
       'candidates': [
         for (final candidate in candidates) candidate.toJson(scope),
@@ -618,7 +648,10 @@ extension _RuntimeResolution on FlutterScoutRuntime {
       }
       sawOtherHit = sawOtherHit || hit['hit'] == true;
     }
-    final status = sawOtherHit
+    // A control whose own ancestor keeps pointers out is not covered by
+    // anything: say which ancestor, not "another render object".
+    final block = _pointerBlockAbove(node._renderObject);
+    final status = sawOtherHit && block == null
         ? _TargetResolutionStatus.occluded
         : _TargetResolutionStatus.notHitTestable;
     return _TargetResolution(
@@ -631,10 +664,49 @@ extension _RuntimeResolution on FlutterScoutRuntime {
       textNode: textNode,
       match: candidate.match,
       immediateHitTest: lastHit,
-      reason: sawOtherHit
+      inputBlockedBy: block,
+      reason: block != null
+          ? block.reason
+          : sawOtherHit
           ? 'Visible sample points are intercepted by another render object.'
           : 'No visible sample point has a hit path to the matched control.',
     );
+  }
+
+  /// The nearest ancestor of [target] (or [target] itself) that keeps
+  /// pointers from it: an absorbing AbsorbPointer or an ignoring
+  /// IgnorePointer. Null when none does.
+  _PointerBlock? _pointerBlockAbove(RenderObject? target) {
+    for (var current = target; current != null; current = current.parent) {
+      final String widget;
+      if (current is RenderAbsorbPointer && current.absorbing) {
+        widget = 'AbsorbPointer';
+      } else if (current is RenderIgnorePointer && current.ignoring) {
+        widget = 'IgnorePointer';
+      } else {
+        continue;
+      }
+      return _PointerBlock(widget, navigatorOwned: _ownedByNavigator(current));
+    }
+    return null;
+  }
+
+  /// Whether [blocker] is a Navigator's own AbsorbPointer, which Flutter
+  /// sets after a navigation made between frames and clears on the next
+  /// frame. Read from the debug creator; unknown outside debug builds.
+  bool _ownedByNavigator(RenderObject blocker) {
+    final creator = blocker.debugCreator;
+    if (creator is! DebugCreator) return false;
+    var owned = false;
+    var depth = 0;
+    creator.element.visitAncestorElements((ancestor) {
+      if (ancestor.widget is Navigator) {
+        owned = true;
+        return false;
+      }
+      return ++depth < 4;
+    });
+    return owned;
   }
 
   _TargetResolution _unsafeResolution(
@@ -1075,6 +1147,7 @@ extension _RuntimeResolution on FlutterScoutRuntime {
     final node = resolution.node;
     if (node == null ||
         node._editableState == null ||
+        resolution.inputBlockedBy != null ||
         (resolution.status != _TargetResolutionStatus.occluded &&
             resolution.status != _TargetResolutionStatus.notHitTestable)) {
       return null;

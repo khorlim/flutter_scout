@@ -840,15 +840,23 @@ extension _RuntimeSnapshot on FlutterScoutRuntime {
           overlay['kind'] == 'modalBarrier' &&
           _coversViewport(overlay, logicalSize),
     );
+    // Nested navigators create local ModalBarriers for their own route
+    // stack. They are not dialogs: treating any such barrier as modal made
+    // Scout relabel a normal page using the first prominent row title.
+    // A bare barrier is modal evidence only when it covers this app view;
+    // Dialog/BottomSheet content can be small, but its owning navigator
+    // must also cover the view before it can restrict sibling panes.
+    final modalActive =
+        hasConcreteOverlaySurface || hasViewportModalBarrier || genericModal;
+    final inputBlock = modalActive
+        ? _surfaceInputBlock(
+            textTargets,
+            _modalContentStartOrdinal(viewportOverlays),
+          )
+        : null;
     final activeSurface = _activeSurfaceFor(
-      // Nested navigators create local ModalBarriers for their own route
-      // stack. They are not dialogs: treating any such barrier as modal made
-      // Scout relabel a normal page using the first prominent row title.
-      // A bare barrier is modal evidence only when it covers this app view;
-      // Dialog/BottomSheet content can be small, but its owning navigator
-      // must also cover the view before it can restrict sibling panes.
-      modalActive:
-          hasConcreteOverlaySurface || hasViewportModalBarrier || genericModal,
+      modalActive: modalActive,
+      inputBlocked: inputBlock != null,
       allowVisibleTextFallback: genericModal,
       overlays: viewportOverlays,
       visibleText: visibleText,
@@ -865,6 +873,13 @@ extension _RuntimeSnapshot on FlutterScoutRuntime {
         activeSurface['instance'] = instance;
         _keepSurfaceName(instance, activeSurface);
       }
+    }
+    if (activeSurface != null && inputBlock != null) {
+      activeSurface['input'] = {
+        'status': 'blocked',
+        'blockedBy': inputBlock.widget,
+        if (inputBlock.navigatorOwned) 'owner': 'Navigator',
+      };
     }
     // No *Screen/*Page widget (common for bottom sheets, dialogs, and
     // custom-named order/checkout surfaces) would otherwise leave `screen`
@@ -1563,8 +1578,31 @@ extension _RuntimeSnapshot on FlutterScoutRuntime {
   double _intentLabelDistance(Rect control, Rect label) =>
       (control.center - label.center).distance;
 
+  /// What keeps every pointer out of the top modal's content: its visible
+  /// text above the top barrier has no hit-testable line, and an absorbing
+  /// ancestor (such as the AbsorbPointer a Navigator holds after a
+  /// navigation made between frames) takes the pointer before it. The
+  /// content is still the top surface; it only cannot take input yet.
+  _PointerBlock? _surfaceInputBlock(
+    List<ScoutNode> textTargets,
+    int? contentStartOrdinal,
+  ) {
+    if (contentStartOrdinal == null) return null;
+    _PointerBlock? block;
+    for (final node in textTargets) {
+      if ((node._treeOrdinal ?? -1) < contentStartOrdinal ||
+          node.visibleFraction <= 0) {
+        continue;
+      }
+      if (node.hitTestable) return null;
+      block ??= _pointerBlockAbove(node._renderObject);
+    }
+    return block?.widget == 'AbsorbPointer' ? block : null;
+  }
+
   Map<String, Object?>? _activeSurfaceFor({
     required bool modalActive,
+    bool inputBlocked = false,
     required bool allowVisibleTextFallback,
     required List<Map<String, Object?>> overlays,
     required Set<String> visibleText,
@@ -1585,7 +1623,7 @@ extension _RuntimeSnapshot on FlutterScoutRuntime {
     final contentStartOrdinal = _modalContentStartOrdinal(overlays);
     final surfaceTexts = [
       for (final node in textTargets)
-        if (node.hitTestable &&
+        if ((node.hitTestable || inputBlocked) &&
             (contentStartOrdinal == null ||
                 (node._treeOrdinal ?? -1) >= contentStartOrdinal))
           node,
@@ -1614,7 +1652,9 @@ extension _RuntimeSnapshot on FlutterScoutRuntime {
       for (final node in textTargets)
         if (node.rect case final rect?)
           if (node.visibleFraction > 0 &&
-              (contentStartOrdinal == null || node.hitTestable) &&
+              (contentStartOrdinal == null ||
+                  node.hitTestable ||
+                  inputBlocked) &&
               (contentStartOrdinal != null ||
                   rect.center.dy <= logicalSize.height * 0.30) &&
               _surfaceLabelScore(node.label ?? '') > 0)
