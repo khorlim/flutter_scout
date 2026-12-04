@@ -14,6 +14,15 @@
   (`strategy: scroll_ancestors_to_target`); a `target_not_visible` failure
   for such a control carries `suggestedActions[].action` (`{method: reveal,
   args: [handle]}`) and `nextStep`.
+- Helper wire protocol unchanged at 15: `dismiss` closes only what is on top
+  (context menu, a custom overlay's dismissible barrier, a surface route by
+  `maybePop`, a focused field) and never pops a page or taps a control. Its
+  response adds `dismissal` and new stable codes `dismiss_not_closed`,
+  `no_safe_dismiss` and `nothing_to_dismiss`.
+- Additive, helper wire protocol unchanged at 15: a dialog held from
+  pointers between frames keeps its surface name, adds
+  `activeSurface.input` (`status: blocked`, `blockedBy`) and lists its own
+  controls with `hitTestable: false`.
 
 - Agent protocol 2 events: unread `view` events coalesce into the newest,
   which adds `coalescedViews` (the unread ones it replaced); alerts are

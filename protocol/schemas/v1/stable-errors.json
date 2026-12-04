@@ -348,6 +348,10 @@
       "meaning": "The dismiss operation failed.",
       "family": "operation"
     },
+    "dismiss_not_closed": {
+      "meaning": "Dismiss sent its one closing input, but what was on top is still open after settling; observe and reconcile before deciding.",
+      "family": "operation"
+    },
     "drag_already_active": {
       "meaning": "Scout reports the stable drag already active failure condition.",
       "family": "operation"
@@ -948,8 +952,16 @@
       "meaning": "Scout reports the stable no root failure condition.",
       "family": "operation"
     },
+    "no_safe_dismiss": {
+      "meaning": "What is on top has no safe way to close (it declines to pop or ignores outside taps); nothing was sent. Close it with its own control by an explicit decision.",
+      "family": "operation"
+    },
     "not_attached": {
       "meaning": "Scout reports the stable not attached failure condition.",
+      "family": "operation"
+    },
+    "nothing_to_dismiss": {
+      "meaning": "No menu, overlay, dialog, sheet, popup or focused field is on top; nothing was sent.",
       "family": "operation"
     },
     "operability_observation_failed": {

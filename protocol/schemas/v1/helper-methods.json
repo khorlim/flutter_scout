@@ -34,6 +34,7 @@
     "errorCursor",
     "errorsSinceCursor",
     "expectedStateGeneration",
+    "freshPoint",
     "freshTargets",
     "headlessDrive",
     "idempotencyKey",
