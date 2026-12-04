@@ -1991,9 +1991,13 @@ extension _RuntimeActions on FlutterScoutRuntime {
         binding.schedulerPhase == SchedulerPhase.idle &&
         stopwatch.elapsed < budget) {
       _manualMutationFrameAdvanceCount += 1;
-      binding.handleBeginFrame(
-        base + stopwatch.elapsed + const Duration(milliseconds: 1),
-      );
+      var stamp = base + stopwatch.elapsed + const Duration(milliseconds: 1);
+      // Headless drive advances frames on its own clock between these, and
+      // a ticker started in one of its frames must never see a later frame
+      // stamped before it (AnimationController asserts elapsed >= 0).
+      final last = binding.currentSystemFrameTimeStamp;
+      if (stamp <= last) stamp = last + const Duration(milliseconds: 1);
+      binding.handleBeginFrame(stamp);
       binding.handleDrawFrame();
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
