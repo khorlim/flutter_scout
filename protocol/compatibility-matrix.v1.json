@@ -57,6 +57,7 @@
       "observationNonInterferenceV1",
       "overlayExplicitOptInV1",
       "phaseTimingsV1",
+      "pointFreshnessV1",
       "renderingStateV1",
       "runtimeErrorCursor",
       "runtimeSignalProvenanceV1",

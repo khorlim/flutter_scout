@@ -249,6 +249,17 @@ receipt, settle or stability signal.
    it read (receipts, reactions, stops) are in `events`, view updates only
    counted. It is an event consumer, like act.
 
+`reveal` with only a handle (`args:[handle]`, no `within`) of a control that
+is built but out of view jumps each scroll region holding it, innermost
+first, the shortest distance that shows it (a second pass centres it if an
+edge bar covers it), bounded by `maxActions`, `maxDistance` and `timeout`;
+no other region may move, every moved region is restored on failure, and
+the receipt has `strategy: scroll_ancestors_to_target`, the actual
+`direction` and `scrollRegionsAttempted`. A `target_not_visible` failure for
+such a control names it in `error.nextStep` and
+`details.suggestedActions[0].action`. With `within` (or for unbuilt text) it
+stays the bounded stepwise search in `direction`.
+
 Supported actions are tap, tap-text, long-press, input, fill, scroll, swipe,
 scroll-to, back, dismiss, reveal, drag-start, drag-move, drag-end, drag-cancel, deeplink
 and system-tap (one observed native dialog button; system-dialogs.md),
@@ -364,9 +375,20 @@ dialog title, a `Semantics` header; `source` `appBarTitle`, `dialogTitle`,
 widget type (`widgetType`, such as `MemberListScreen`), and only then from
 its first text. A control's `instance` works the same way: a handle whose
 `instance` changed names another control, so a decision on it is stale. Whether something now covers a target is
-decided by the app's hit test at dispatch. Text-target, coordinate,
-navigation and deeplink actions need the exact revision. A rejection names
-its cause in `details.staleReason`. Fresh CLI preflight verifies
+decided by the app's hit test at dispatch. A coordinate tap (`params.x/y`,
+optionally `button`/`taps`) follows the same rules with the point as its
+target: the CLI checks everything but geometry (brief views carry none) and
+sends `freshPoint {x, y, snapshotId}`; the helper finds the decided snapshot
+in its bounded history and dispatches only if the same screen, surface and
+field values hold, the same controls, fields and texts lie at the point,
+each identical, and its hit test reaches the innermost control there
+(`pointFreshness {status, atPointNow, hitTarget, hitPath}` in the receipt).
+Otherwise it refuses with `stale_state_generation` and `details.pointChange
+{atPointDecided, atPointNow}`; an evicted decided snapshot is refused too.
+A plain overlay that is neither a control nor text is not seen at the point.
+Text-target, navigation and deeplink actions need the exact revision. A
+rejection names its cause in `details.staleReason`, and its `nextStep` the
+current revision: the rejection's `scene` is current, so decide from it. Fresh CLI preflight verifies
 run/runtime and rendering and repeats the same comparison against the
 decision view; the helper checks generation, target safety, and rendering
 again at dispatch. When the app changes again between that preflight and

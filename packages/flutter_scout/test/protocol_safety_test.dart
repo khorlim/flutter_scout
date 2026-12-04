@@ -436,6 +436,55 @@ void main() {
       });
     }
 
+    for (final change in ['clock tick', 'route change', 'old helper']) {
+      test('agent coordinate-tap preflight: $change', () async {
+        final fake = await _FakeVmService.start();
+        addTearDown(fake.close);
+        Map<String, Object?> screen(String name, String clock) => {
+          'screen': name,
+          'safetyEvidenceStatus': 'complete',
+          'visibleText': [clock, 'Save'],
+          'interactables': const [
+            {'id': 'btn.save', 'kind': 'button', 'label': 'Save'},
+          ],
+        };
+        final decided = 'g6:${List.filled(64, 'b').join()}';
+        fake.preflightExtra = {
+          ...screen(change == 'route change' ? 'saved' : 'home', '10:42'),
+          'capabilities': {
+            ...fake._capabilities(),
+            if (change != 'old helper') 'pointFreshnessV1': true,
+          },
+        };
+        await _withProtocolSession(fake.uri, () async {
+          final cli = FlutterScoutCli()
+            ..debugSetLiveDecisionView(
+              {
+                'ok': true,
+                'runId': 'test-run',
+                'runtimeInstanceId': 'runtime-a',
+                'snapshotId': decided,
+                'errorCursor': 3,
+                'errorsSinceCursor': const <Object?>[],
+                'activeBlockingSignals': const <Object?>[],
+                ...screen('home', '10:41'),
+              },
+              point: (x: 120, y: 48),
+            );
+          await cli.debugRunHandler(['tap', '--x', '120', '--y', '48']);
+        });
+        expect(fake.dispatchCount, change == 'clock tick' ? 1 : 0);
+        if (change == 'clock tick') {
+          // The app proves the point against the decided snapshot.
+          expect(jsonDecode(fake.mutationParams.single['freshPoint']!), {
+            'x': 120.0,
+            'y': 48.0,
+            'snapshotId': decided,
+          });
+        }
+      });
+    }
+
     test('preflights and sends a complete exactly-once envelope', () async {
       final fake = await _FakeVmService.start();
       addTearDown(fake.close);

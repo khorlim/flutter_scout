@@ -1450,6 +1450,115 @@ void main() {
     expect(s.actions, 0);
   });
 
+  test(
+    'a coordinate tap may use an older revision when the rest of the '
+    'scene passes the exact-handle rules; the point is left to the app',
+    () async {
+      const pointTap = <String, dynamic>{
+        'method': 'tap',
+        'params': {'x': 380, 'y': 215},
+      };
+      expect(AgentSession.scopedPoint(pointTap), (x: 380.0, y: 215.0));
+      expect(
+        AgentSession.scopedPoint({
+          'method': 'tap',
+          'params': {'x': 1, 'y': 2, 'button': 'secondary', 'taps': 2},
+        }),
+        (x: 1.0, y: 2.0),
+      );
+      for (final action in <AgentView>[
+        tap,
+        {
+          'method': 'tap',
+          'params': {'x': 1, 'y': 2, 'expectText': 'Done'},
+        },
+        {
+          'method': 'long-press',
+          'params': {'x': 1, 'y': 2},
+        },
+        {
+          'method': 'tap',
+          'params': {'x': '1', 'y': 2},
+        },
+      ]) {
+        expect(AgentSession.scopedPoint(action), isNull, reason: '$action');
+      }
+
+      final decision = view(1, text: ['10:41']);
+      expect(
+        AgentSession.pointStaleChange(decision, view(2, text: ['10:42'])),
+        isNull,
+      );
+      final toast = view(2, text: ['10:41', 'Saved']);
+      expect(
+        AgentSession.pointStaleChange(decision, toast)!.reason,
+        contains('allowUnrelatedChanges'),
+      );
+      expect(
+        AgentSession.pointStaleChange(
+          decision,
+          toast,
+          allowUnrelatedChanges: true,
+        ),
+        isNull,
+      );
+      expect(
+        AgentSession.pointStaleChange(
+          decision,
+          view(2, screen: 'Next', text: ['10:41']),
+          allowUnrelatedChanges: true,
+        ),
+        isNotNull,
+      );
+
+      var current = decision;
+      final seen = <AgentView>[];
+      final s = AgentSession(
+        read: () async => current,
+        act: (_, observed) async {
+          seen.add(observed);
+          return receipt;
+        },
+        validate: (_) {},
+        interval: const Duration(hours: 1),
+      );
+      addTearDown(s.close);
+      await s.open();
+      current = view(2, text: ['10:42']);
+      await s.observe();
+      final ticket = s.start(1, pointTap);
+      expect(ticket['ok'], isTrue);
+      await event(s, 'action');
+      s.acknowledge(ticket['actionId']);
+      // The decision view goes to preflight and the app's point proof.
+      expect(seen.single['snapshotId'], 'g1');
+
+      current = view(3, text: ['10:42', 'Saved']);
+      await s.observe();
+      final revision = s.scene['viewRevision'];
+      expect(
+        () => s.start(1, pointTap),
+        throwsA(
+          isA<AgentRejection>()
+              .having((e) => e.code, 'code', 'agent_view_changed')
+              .having(
+                (e) => e.nextStep,
+                'nextStep',
+                allOf(
+                  contains('viewRevision $revision'),
+                  contains('no observe()'),
+                ),
+              )
+              .having(
+                (e) => e.details['currentRevision'],
+                'currentRevision',
+                revision,
+              ),
+        ),
+      );
+    },
+  );
+
   test('scene names why input is blocked; old helpers still observe', () async {
     var current = view(1, status: 'suspended');
     final s = AgentSession(

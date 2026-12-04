@@ -89,6 +89,119 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a tap on a built control scrolled out of view names the reveal that '
+    'shows it; reveal moves only its own list, no scope or anchor needed',
+    (tester) async {
+      final runtime = FlutterScoutRuntime();
+      final members = ScrollController(initialScrollOffset: 900);
+      final other = ScrollController(initialScrollOffset: 40);
+      addTearDown(members.dispose);
+      addTearDown(other.dispose);
+      final tapped = <int>[];
+      Widget list(String key, ScrollController controller, String prefix) =>
+          Expanded(
+            // Every row stays built while it is out of view.
+            child: SingleChildScrollView(
+              key: ValueKey(key),
+              controller: controller,
+              child: Column(
+                children: [
+                  for (var i = 0; i < 30; i++)
+                    SizedBox(
+                      height: 60,
+                      child: TextButton(
+                        onPressed: () => tapped.add(i),
+                        child: Text('$prefix $i'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 400,
+                height: 400,
+                child: Row(
+                  children: [
+                    list('members', members, 'Admin'),
+                    list('others', other, 'Other'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Above the viewport (row 3 sits at 180 - 900 = -720).
+      expect(runtime.debugResolveTarget('btn.admin_3')['status'], 'hidden');
+      final refused = (await tester.runAsync(
+        () => runtime.debugTapTarget('btn.admin_3'),
+      ))!;
+      expect(refused['ok'], isFalse);
+      final error = refused['structuredError']! as Map;
+      expect(error['code'], 'target_not_visible');
+      final details = error['details']! as Map;
+      final suggestion = (details['suggestedActions']! as List).single as Map;
+      expect(suggestion['action'], {
+        'method': 'reveal',
+        'args': ['btn.admin_3'],
+      });
+      expect(suggestion['scrollRegions'], ['scroll.members']);
+      expect(details['nextStep'], contains('"method":"reveal"'));
+      expect(tapped, isEmpty);
+
+      // Two scroll regions and the default direction (down) would make the
+      // search refuse; a built handle needs neither.
+      final up = await _runReveal(tester, runtime, {
+        'target': 'btn.admin_3',
+        'direction': 'down',
+        'timeoutMs': '4000',
+      });
+      expect(up['ok'], isTrue, reason: '$up');
+      expect(up['strategy'], 'scroll_ancestors_to_target');
+      expect(up['stoppingReason'], 'target_revealed');
+      expect(up['direction'], 'up');
+      expect(up['actionsUsed'], 1);
+      // The shortest move: the row's top meets the viewport's top.
+      expect(members.offset, closeTo(180, 0.5));
+      expect(other.offset, closeTo(40, 0.5));
+      expect(runtime.debugResolveTarget('btn.admin_3')['status'], 'unique');
+      expect(tapped, isEmpty, reason: 'reveal must not activate the target');
+
+      // Below the viewport: the row's bottom meets the viewport's bottom.
+      final down = await _runReveal(tester, runtime, {
+        'target': 'btn.admin_20',
+        'direction': 'down',
+        'timeoutMs': '4000',
+      });
+      expect(down['ok'], isTrue, reason: '$down');
+      expect(down['direction'], 'down');
+      expect(members.offset, closeTo(21 * 60 - 400, 0.5));
+      expect(other.offset, closeTo(40, 0.5));
+
+      // Bounded: a move longer than maxDistance is refused before it starts.
+      final bounded = await _runReveal(tester, runtime, {
+        'target': 'btn.admin_0',
+        'distance': '100',
+        'maxActions': '1',
+        'timeoutMs': '4000',
+      });
+      expect(bounded['ok'], isFalse);
+      expect(bounded['stoppingReason'], 'distance_bound_exhausted');
+      expect(bounded['actionsUsed'], 0);
+      expect(members.offset, closeTo(21 * 60 - 400, 0.5));
+      expect(tapped, isEmpty);
+    },
+  );
+
   testWidgets('reveal does not scroll clipped content through a modal', (
     tester,
   ) async {
@@ -181,20 +294,26 @@ Future<Map<String, Object?>> _reveal(
   FlutterScoutRuntime runtime, {
   required int distance,
   required int maxActions,
-}) async {
+}) => _runReveal(tester, runtime, {
+  'text': 'Form',
+  'within': 'scroll.inner_scroll',
+  'direction': 'down',
+  'distance': '$distance',
+  'maxActions': '$maxActions',
+  'timeoutMs': '4000',
+});
+
+Future<Map<String, Object?>> _runReveal(
+  WidgetTester tester,
+  FlutterScoutRuntime runtime,
+  Map<String, String> params,
+) async {
   Map<String, Object?>? result;
   Object? failure;
   var completed = false;
   unawaited(
     runtime
-        .debugReveal({
-          'text': 'Form',
-          'within': 'scroll.inner_scroll',
-          'direction': 'down',
-          'distance': '$distance',
-          'maxActions': '$maxActions',
-          'timeoutMs': '4000',
-        })
+        .debugReveal(params)
         .then(
           (value) {
             result = value;

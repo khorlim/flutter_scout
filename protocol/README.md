@@ -76,6 +76,12 @@ frames are disabled the helper then advances frames itself, reports
 moved after preflight, the helper dispatches only if the retained expected
 snapshot and the current one show the same surface, field values and
 identical target nodes, and reports `targetFreshness` in the response.
+Clients using `pointFreshnessV1` may send `freshPoint` (`{x, y, snapshotId}`)
+with a coordinate tap; the helper compares what lies at that logical point in
+the retained decided snapshot and now (same screen, surface, field values and
+identical controls, fields and texts there, hit test reaching the innermost
+control), reports `pointFreshness`, or refuses with `stale_state_generation`
+and `details.pointChange`.
 The separate CLI `agent` JSONL protocol 1 composes passive
 observations, short action tickets, condition waits and one-shot reactions;
 see the [agent contract](../skills/flutter-scout/references/agent-session.md).

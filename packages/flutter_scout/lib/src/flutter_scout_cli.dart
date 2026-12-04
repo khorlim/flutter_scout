@@ -646,6 +646,9 @@ class FlutterScoutCli {
   // its view used, so preflight can compare the target rather than the
   // whole-screen digest. Null keeps the exact snapshot comparison.
   Set<String>? _liveDecisionTargets;
+  // The logical point of a coordinate-tap decision. Its contents at the
+  // decided snapshot are proved by the app at dispatch (`freshPoint`).
+  ({double x, double y})? _liveDecisionPoint;
   // The caller explicitly accepted unrelated screen changes for this action.
   bool _liveDecisionAllowsUnrelated = false;
   int _liveDecisionMaxItems = 60;
@@ -737,9 +740,13 @@ class FlutterScoutCli {
     Map<String, dynamic>? view, {
     bool requireLiveRendering = false,
     Set<String>? targets,
+    ({double x, double y})? point,
+    bool allowUnrelatedChanges = false,
   }) {
     _liveDecisionView = view;
     _liveDecisionTargets = targets;
+    _liveDecisionPoint = point;
+    _liveDecisionAllowsUnrelated = allowUnrelatedChanges;
     _agentRequiresLiveRendering = requireLiveRendering;
   }
 

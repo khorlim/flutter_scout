@@ -665,6 +665,22 @@ extension _RuntimeNavigation on FlutterScoutRuntime {
           params: params,
         );
       }
+      // A built control that is only scrolled out of view is exactly known:
+      // move the scroll regions that hold it straight to it. No anchor row,
+      // scope or direction is needed; `within` keeps the bounded search for
+      // content a lazy list has not built yet.
+      if ((within == null || within.isEmpty) &&
+          resolution.status == _TargetResolutionStatus.hidden &&
+          resolution.node?._renderObject?.attached == true) {
+        return await _revealBuiltTarget(
+          query: query,
+          params: params,
+          before: before,
+          resolution: resolution,
+          bounds: bounds,
+          stopwatch: stopwatch,
+        );
+      }
 
       final selection = _selectNavigationScrollRegion(
         before,
@@ -1213,6 +1229,324 @@ extension _RuntimeNavigation on FlutterScoutRuntime {
         'newestStateGeneration': records.last.snapshot.stateGeneration,
       },
     };
+  }
+
+  /// Whether [ancestor] is [node] or one of its render ancestors.
+  bool _isRenderAncestor(RenderObject ancestor, RenderObject node) {
+    RenderObject? current = node;
+    while (current != null) {
+      if (identical(current, ancestor)) return true;
+      final parent = current.parent;
+      current = parent is RenderObject ? parent : null;
+    }
+    return false;
+  }
+
+  /// The scroll regions on the active surface whose content holds [node],
+  /// innermost first: the ones that can scroll it into view.
+  List<_NavigationScrollRegion> _ancestorScrollRegions(
+    ScoutSnapshot snapshot,
+    ScoutNode node,
+  ) {
+    final target = node._renderObject;
+    if (target == null || !target.attached) return const [];
+    return [
+      for (final region in _navigationScrollRegions(snapshot))
+        if (region.element.renderObject case final RenderObject object
+            when !identical(object, target) &&
+                _isRenderAncestor(object, target))
+          region,
+    ]..sort((a, b) => b.nestingDepth.compareTo(a.nestingDepth));
+  }
+
+  /// Reveals a control that is built but scrolled out of view (`hidden`):
+  /// each scroll region holding it, innermost first, jumps the shortest
+  /// distance that shows it whole, as `Scrollable.ensureVisible` would. When
+  /// that leaves it covered at an edge (a pinned bar, a floating button), one
+  /// more pass centres it. Bounded by the request's action, distance and time
+  /// bounds; no other scroll region may move, and every region is restored
+  /// when the target is still not actionable. It never activates the target.
+  Future<developer.ServiceExtensionResponse> _revealBuiltTarget({
+    required Map<String, Object?> query,
+    required Map<String, String> params,
+    required ScoutSnapshot before,
+    required _TargetResolution resolution,
+    required _RevealBounds bounds,
+    required Stopwatch stopwatch,
+  }) async {
+    final node = resolution.node!;
+    final target = node._renderObject!;
+    final ancestors = _ancestorScrollRegions(before, node);
+    final attempted = <Map<String, Object?>>[];
+    final initial = <_NavigationScrollRegion, double>{};
+    var dispatchCount = 0;
+    var distanceUsed = 0.0;
+    var direction = 'none';
+
+    Map<String, Object?> payload(String stoppingReason) => <String, Object?>{
+      ..._revealBasePayload(
+        query: query,
+        within: null,
+        direction: direction,
+        before: before,
+        bounds: bounds,
+        stopwatch: stopwatch,
+        stoppingReason: stoppingReason,
+        activationDispatched: dispatchCount > 0,
+      ),
+      // Not a search: the target is built, so its own regions go to it.
+      'strategy': 'scroll_ancestors_to_target',
+      'scrollRegionsAttempted': attempted,
+      'actionsUsed': dispatchCount,
+      'distanceUsed': distanceUsed,
+    };
+
+    Future<Map<String, Object?>> restore() async {
+      final moved = [
+        for (final region in ancestors.reversed)
+          if (initial[region] case final double offset
+              when region.position?.hasPixels == true &&
+                  (region.position!.pixels - offset).abs() > 0.5)
+            await _restoreNavigationPosition(
+              region: region,
+              position: region.position!,
+              initialOffset: offset,
+            ),
+      ];
+      if (moved.isEmpty) {
+        return const <String, Object?>{
+          'attempted': false,
+          'result': 'not_required_no_dispatch',
+        };
+      }
+      return <String, Object?>{
+        'attempted': true,
+        'result': moved.every((item) => item['result'] == 'restored')
+            ? 'restored'
+            : 'failed',
+        'regions': moved,
+      };
+    }
+
+    if (ancestors.isEmpty) {
+      return _navigationBoundedFail(
+        'scrollable_not_found',
+        '`${node.id}` is built but no scroll region on the active surface '
+            'holds it, so scrolling cannot show it.',
+        <String, Object?>{
+          ...payload('no_scroll_region_holds_target'),
+          'revealed': false,
+          'result': 'not_revealed',
+          'resolution': _compactNavigationResolution(resolution),
+          'restoration': const <String, Object?>{
+            'attempted': false,
+            'result': 'not_required_no_dispatch',
+          },
+        },
+        params,
+      );
+    }
+    for (final region in ancestors) {
+      final position = region.position;
+      if (position == null ||
+          !position.hasPixels ||
+          !position.hasContentDimensions) {
+        return _navigationBoundedFail(
+          'scrollable_not_found',
+          'Scroll region `${region.id}` has no attached content position.',
+          <String, Object?>{
+            ...payload('scroll_position_unavailable'),
+            'revealed': false,
+            'result': 'not_revealed',
+            'resolution': _compactNavigationResolution(resolution),
+          },
+          params,
+        );
+      }
+      initial[region] = position.pixels;
+    }
+    final ancestorIds = {for (final region in ancestors) region.id};
+    final otherOffsets = <String, double>{
+      for (final region in _navigationScrollRegions(before))
+        if (!ancestorIds.contains(region.id) &&
+            region.position?.hasPixels == true)
+          region.id: region.position!.pixels,
+    };
+
+    String? stoppingReason;
+    var after = before;
+    _TargetResolution finalResolution = resolution;
+    try {
+      // null: the shortest move that shows the target whole; 0.5: centred.
+      for (final alignment in const <double?>[null, 0.5]) {
+        var object = target;
+        for (final region in ancestors) {
+          final position = region.position;
+          final viewport = RenderAbstractViewport.maybeOf(object);
+          final regionObject = region.element.renderObject;
+          if (!target.attached ||
+              position == null ||
+              !position.hasPixels ||
+              viewport == null ||
+              regionObject == null ||
+              !_isRenderAncestor(regionObject, viewport as RenderObject)) {
+            stoppingReason = 'scroll_region_stale';
+            break;
+          }
+          final rect = identical(object, target)
+              ? null
+              : MatrixUtils.transformRect(
+                  target.getTransformTo(object),
+                  target.paintBounds,
+                );
+          double reveal(double at) => viewport
+              .getOffsetToReveal(object, at, rect: rect, axis: position.axis)
+              .offset;
+          final from = position.pixels;
+          final start = reveal(0);
+          final end = reveal(1);
+          final desired =
+              (alignment == null
+                      ? from.clamp(math.min(start, end), math.max(start, end))
+                      : reveal(alignment))
+                  .clamp(position.minScrollExtent, position.maxScrollExtent)
+                  .toDouble();
+          object = regionObject;
+          if ((desired - from).abs() <= 0.5) continue;
+          if (dispatchCount >= bounds.maxActions) {
+            stoppingReason = 'action_bound_exhausted';
+            break;
+          }
+          if (distanceUsed + (desired - from).abs() > bounds.maxDistance) {
+            stoppingReason = 'distance_bound_exhausted';
+            break;
+          }
+          if (stopwatch.elapsedMilliseconds >= bounds.maxTimeMs) {
+            stoppingReason = 'time_bound_exhausted';
+            break;
+          }
+          final moveDirection = desired > from
+              ? region.axisDirection.name
+              : _oppositeDirection(region.axisDirection.name);
+          if (direction == 'none') direction = moveDirection;
+          _inRequestPhase('dispatch', () => position.jumpTo(desired));
+          dispatchCount += 1;
+          // The outer region measures the inner one after it moved.
+          await _settleMutationFrames();
+          final moved = (position.pixels - from).abs();
+          distanceUsed += moved;
+          attempted.add(<String, Object?>{
+            'regionId': region.id,
+            'action': 'jump_scroll_position',
+            'alignment': alignment ?? 'nearest_edge',
+            'direction': moveDirection,
+            'fromPixels': from,
+            'requestedPixels': desired,
+            'toPixels': position.pixels,
+            'distance': moved,
+          });
+        }
+        if (stoppingReason != null) break;
+        await _waitStable(
+          frameAdvancePolicy: _FrameAdvancePolicy.mutationSettling,
+          timeout: Duration(
+            milliseconds: math.min(
+              400,
+              math.max(16, bounds.maxTimeMs - stopwatch.elapsedMilliseconds),
+            ),
+          ),
+        );
+        after = _snapshot();
+        final unintended = [
+          for (final region in _navigationScrollRegions(after))
+            if (otherOffsets[region.id] case final double old
+                when region.position?.hasPixels == true &&
+                    (region.position!.pixels - old).abs() > 0.5)
+              region.id,
+        ];
+        if (unintended.isNotEmpty) {
+          attempted.add(<String, Object?>{
+            'unexpectedChangedScrollRegions': unintended,
+          });
+          stoppingReason = 'wrong_scroll_region_changed';
+          break;
+        }
+        finalResolution = _resolveNavigationQuery(
+          after,
+          query,
+          safety: _TargetSafety.mutate,
+        );
+        final same =
+            finalResolution.node != null &&
+            finalResolution.node!.instance == node.instance &&
+            identical(finalResolution.node!._renderObject, target);
+        if (finalResolution.isUnique && same) {
+          return _navigationBoundedOk(<String, Object?>{
+            ...payload('target_revealed'),
+            'revealed': true,
+            'result': 'revealed',
+            'resolution': _compactNavigationResolution(finalResolution),
+            'selectedScrollRegion': ancestors.first.toJson(),
+            'repeatedStateDetected': false,
+            'loopDetected': false,
+            'endOfContentDetected': false,
+            'restoration': const <String, Object?>{
+              'attempted': false,
+              'result': 'not_required',
+            },
+            'before': _navigationSnapshotEvidence(before),
+            'after': _navigationSnapshotEvidence(after),
+            'delta': _delta(before, after),
+            'activation': <String, Object?>{
+              'dispatched': dispatchCount > 0,
+              'observedChange': dispatchCount > 0,
+            },
+          }, params);
+        }
+        if (finalResolution.node != null && !same) {
+          stoppingReason = 'target_identity_changed';
+          break;
+        }
+        // Still out of view or covered at an edge: centre it once.
+        if (!const {
+          _TargetResolutionStatus.hidden,
+          _TargetResolutionStatus.occluded,
+          _TargetResolutionStatus.notHitTestable,
+        }.contains(finalResolution.status)) {
+          stoppingReason = 'unsafe_resolution_after_scroll';
+          break;
+        }
+      }
+      stoppingReason ??= dispatchCount == 0
+          ? 'scrolling_cannot_show_target'
+          : 'target_not_actionable_after_reveal';
+    } catch (error) {
+      stoppingReason = 'reveal_failed: $error';
+    }
+    final restoration = await restore();
+    final afterRestore = _snapshot();
+    return _navigationBoundedFail(
+      'target_not_reached',
+      'Reveal of `${node.id}` stopped with `$stoppingReason` before it '
+          'became actionable; `restoration` reports each moved region.',
+      <String, Object?>{
+        ...payload(stoppingReason),
+        'revealed': false,
+        'result': 'not_revealed',
+        'resolution': _compactNavigationResolution(finalResolution),
+        'selectedScrollRegion': ancestors.first.toJson(),
+        'failureSnapshot': _navigationSnapshotEvidence(after),
+        'restoration': restoration,
+        'before': _navigationSnapshotEvidence(before),
+        'after': _navigationSnapshotEvidence(afterRestore),
+        'delta': _delta(before, afterRestore),
+        'activation': <String, Object?>{
+          'dispatched': dispatchCount > 0,
+          'observedChange': dispatchCount > 0,
+        },
+      },
+      params,
+    );
   }
 
   Map<String, Object?>? _navigationQuery(Map<String, String> params) {

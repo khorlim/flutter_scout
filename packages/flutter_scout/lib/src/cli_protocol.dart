@@ -214,7 +214,9 @@ extension _CliProtocol on FlutterScoutCli {
           if (_sendHeadlessDrive) 'headlessDrive': 'true',
           // A target-scoped agent decision needs the same brief view it was
           // made from; otherwise only the identity is required.
-          'maxItems': _liveDecisionView != null && _liveDecisionTargets != null
+          'maxItems':
+              _liveDecisionView != null &&
+                  (_liveDecisionTargets != null || _liveDecisionPoint != null)
               ? '$_liveDecisionMaxItems'
               : '1',
         },
@@ -374,6 +376,11 @@ extension _CliProtocol on FlutterScoutCli {
       );
     }
     final decisionTargets = _liveDecisionTargets;
+    // A coordinate tap: the app proves what lies at the point at dispatch.
+    final decisionPoint = decisionTargets == null ? _liveDecisionPoint : null;
+    final pointProvable =
+        decisionPoint != null &&
+        (preflight['capabilities'] as Map?)?['pointFreshnessV1'] == true;
     final runChanged =
         decisionView != null &&
         (decisionView['runtimeInstanceId'] != runtimeInstanceId ||
@@ -381,24 +388,35 @@ extension _CliProtocol on FlutterScoutCli {
     final stale =
         decisionView == null ||
             runChanged ||
-            decisionView['snapshotId'] == snapshotId ||
-            decisionTargets == null
+            decisionView['snapshotId'] == snapshotId
         ? null
-        : AgentSession.staleChange(
+        : decisionTargets != null
+        ? AgentSession.staleChange(
             decisionView,
             _agentObservation(preflight),
             decisionTargets,
             allowUnrelatedChanges: _liveDecisionAllowsUnrelated,
-          );
+          )
+        : pointProvable
+        ? AgentSession.pointStaleChange(
+            decisionView,
+            _agentObservation(preflight),
+            allowUnrelatedChanges: _liveDecisionAllowsUnrelated,
+          )
+        : null;
     final staleReason = decisionView == null
         ? null
         : runChanged
         ? 'the app run changed'
         : decisionView['snapshotId'] == snapshotId
         ? null
-        : decisionTargets == null
-        ? 'only an exact-handle action tolerates later screen changes'
-        : stale?.reason;
+        : decisionTargets != null || pointProvable
+        ? stale?.reason
+        : decisionPoint != null
+        ? 'the app helper cannot prove what lies at the point '
+              '(pointFreshnessV1 missing: update flutter_scout_helper)'
+        : 'only an exact-handle action or a coordinate tap tolerates later '
+              'screen changes';
     if (staleReason != null) {
       return (
         invocation: null,
@@ -461,6 +479,14 @@ extension _CliProtocol on FlutterScoutCli {
           decisionTargets != null &&
           (preflight['capabilities'] as Map?)?['targetFreshnessV1'] == true)
         'freshTargets': jsonEncode(decisionTargets.toList()..sort()),
+      // A coordinate tap dispatches only if the app finds the same controls,
+      // fields and texts at the point as in the decided snapshot.
+      if (decisionView != null && pointProvable)
+        'freshPoint': jsonEncode({
+          'x': decisionPoint.x,
+          'y': decisionPoint.y,
+          'snapshotId': decisionView['snapshotId'],
+        }),
       if (errorCursor != null) 'errorCursor': '$errorCursor',
     };
     final proposed = _MutationInvocation(

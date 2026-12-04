@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Additive, helper wire protocol unchanged at 15: `pointFreshnessV1` and the
+  optional `freshPoint` mutation metadata. An agent coordinate tap decided on
+  an older view revision dispatches when the rest of the scene passes the
+  exact-handle rules and the app finds the same controls, fields and texts at
+  the point (`pointFreshness` in the response); otherwise it is refused with
+  `stale_state_generation` and `details.pointChange` (`atPointDecided`,
+  `atPointNow`).
+- Additive, helper wire protocol unchanged at 15: `reveal` of a built handle
+  without `within` moves the scroll regions holding it straight to it
+  (`strategy: scroll_ancestors_to_target`); a `target_not_visible` failure
+  for such a control carries `suggestedActions[].action` (`{method: reveal,
+  args: [handle]}`) and `nextStep`.
+
 - Agent protocol 2 events: unread `view` events coalesce into the newest,
   which adds `coalescedViews` (the unread ones it replaced); alerts are
   unchanged and still halt input past 64 unread (`hand.halted:
