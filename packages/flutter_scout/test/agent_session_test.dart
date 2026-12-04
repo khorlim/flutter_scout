@@ -1082,6 +1082,24 @@ void main() {
     },
   );
 
+  test('a perception gap scrolling in elsewhere does not stale a decision', () {
+    // Live: scrolling one panel brought an image into view, so the gap
+    // count went 28 -> 29 and a tap in the sidebar was refused.
+    final pay = {'id': 'btn.pay', 'kind': 'btn', 'label': 'pay'};
+    AgentView screen(int revision, int gaps) => {
+      ...view(revision, text: ['Cart']),
+      'interactables': [pay],
+      'perception': {
+        'visualStatus': 'known_perception_gaps',
+        'limitationCount': gaps,
+      },
+    };
+    expect(
+      AgentSession.staleReason(screen(1, 28), screen(2, 29), {'btn.pay'}),
+      isNull,
+    );
+  });
+
   test('allowUnrelatedChanges accepts background churn but not changes '
       'that touch the target', () {
     // The agent's brief view: no geometry, so covering is left to the app's

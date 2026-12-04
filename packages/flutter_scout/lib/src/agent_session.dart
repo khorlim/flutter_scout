@@ -479,10 +479,13 @@ class AgentSession {
     AgentView current,
     Set<String> targets,
   ) {
+    // Not `perception`: its gap count moves whenever an image or other
+    // region Scout cannot read scrolls in or out anywhere on screen, which
+    // says nothing about the target. The target's own visibility and hit
+    // test are checked above, and a point by the app (`freshPoint`).
     for (final key in const [
       'recentErrors',
       'errorSummary',
-      'perception',
       'payloadBounds',
       'omittedSections',
       'omitted',
