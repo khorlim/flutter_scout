@@ -321,7 +321,17 @@ They go in `params.x` and `params.y` as numbers, never in `args`
 (`{method:'tap', params:{x:380, y:215, button:'secondary'}}`). Take them from
 an observed `rect`/`suggestedTapPoint`, not from a screenshot: a screenshot is
 in physical pixels and may be scaled for display.
-For lazy lists, use region-scoped bounded reveal/scroll-to through act.
+Off-screen controls: a handle listed with `offscreen: true` is built but
+scrolled out of view, and a tap on it fails with `target_not_visible`. That
+error's `nextStep` and `details.suggestedActions[0].action` give the exact
+next act, `{method:'reveal', args:[handle]}`: it moves only the scroll
+regions holding that control, the shortest distance that shows it (centred
+when an edge bar would cover it), never taps it, and needs no visible anchor
+row, `within` or `direction`. Then tap from the scene it returns. Scout never
+scrolls as part of a tap. For a lazy list whose row is not built yet (no
+handle), search with `{method:'reveal', params:{text:'Name',
+within:'scroll.<id>', direction:'down'|'up'}}` (bounded, restored on
+failure).
 
 Sensitive input belongs in agent JSON stdin through the client, never shell
 arguments or printed results. Values typed into credential fields (password,

@@ -1050,6 +1050,7 @@ extension _RuntimeResolution on FlutterScoutRuntime {
       _ => status.name,
     };
     final coveredEditor = _coveredEditorSuggestion(resolution);
+    final reveal = _revealSuggestion(resolution);
     return _fail(
       code,
       resolution.reason ?? 'Target resolution failed: ${status.name}.',
@@ -1061,8 +1062,50 @@ extension _RuntimeResolution on FlutterScoutRuntime {
           'activeSurface': resolution.snapshot.activeSurface,
         'activation': const {'dispatched': false},
         'suggestedActions': ?coveredEditor,
+        if (reveal != null) ...{
+          'suggestedActions': [reveal],
+          'nextStep':
+              'act ${jsonEncode(reveal['action'])} on the returned '
+              'scene.viewRevision, then decide the input on '
+              '${reveal['target']} from the scene it returns',
+        },
       },
     );
+  }
+
+  /// A control that is built but scrolled out of view (`hidden` inside a
+  /// scroll region): the one explicit `reveal` action that shows it, as its
+  /// own receipt. Scout never scrolls as a side effect of another input.
+  Map<String, Object?>? _revealSuggestion(_TargetResolution resolution) {
+    final node = resolution.node;
+    if (resolution.status != _TargetResolutionStatus.hidden || node == null) {
+      return null;
+    }
+    final regions = _ancestorScrollRegions(resolution.snapshot, node);
+    if (regions.isEmpty) return null;
+    // Suggest a handle only when it names exactly this control.
+    final byHandle = _resolveTarget(
+      resolution.snapshot,
+      node.id,
+      safety: _TargetSafety.identify,
+    );
+    if (!byHandle.isUnique ||
+        !identical(byHandle.node?._renderObject, node._renderObject)) {
+      return null;
+    }
+    return {
+      'intent': 'revealTarget',
+      'target': node.id,
+      'scrollRegions': [for (final region in regions) region.id],
+      'action': {
+        'method': 'reveal',
+        'args': [node.id],
+      },
+      'reason':
+          'The control is built but scrolled out of view. reveal moves '
+          'only the scroll regions that hold it, the shortest distance that '
+          'shows it, and never taps it; no visible anchor row is needed.',
+    };
   }
 
   /// Custom PIN/OTP widgets often paint boxes over a transparent text field,

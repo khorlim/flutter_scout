@@ -249,6 +249,17 @@ receipt, settle or stability signal.
    it read (receipts, reactions, stops) are in `events`, view updates only
    counted. It is an event consumer, like act.
 
+`reveal` with only a handle (`args:[handle]`, no `within`) of a control that
+is built but out of view jumps each scroll region holding it, innermost
+first, the shortest distance that shows it (a second pass centres it if an
+edge bar covers it), bounded by `maxActions`, `maxDistance` and `timeout`;
+no other region may move, every moved region is restored on failure, and
+the receipt has `strategy: scroll_ancestors_to_target`, the actual
+`direction` and `scrollRegionsAttempted`. A `target_not_visible` failure for
+such a control names it in `error.nextStep` and
+`details.suggestedActions[0].action`. With `within` (or for unbuilt text) it
+stays the bounded stepwise search in `direction`.
+
 Supported actions are tap, tap-text, long-press, input, fill, scroll, swipe,
 scroll-to, back, dismiss, reveal, drag-start, drag-move, drag-end, drag-cancel, deeplink
 and system-tap (one observed native dialog button; system-dialogs.md),

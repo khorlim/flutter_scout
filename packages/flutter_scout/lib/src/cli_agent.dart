@@ -443,6 +443,16 @@ function run() {
                       _agentArgumentErrorCodes.contains(code))) {
                 receipt['dispatch'] = 'not_dispatched';
               }
+              // The app's literal recovery (such as the reveal action for a
+              // control scrolled out of view) sits where rejections keep it.
+              final error = receipt['error'];
+              final details = error is Map ? error['details'] : null;
+              if (error is Map &&
+                  error['nextStep'] == null &&
+                  details is Map &&
+                  details['nextStep'] is String) {
+                receipt['error'] = {...error, 'nextStep': details['nextStep']};
+              }
               return receipt;
             }
             if (captured['preDispatch'] == true) {
