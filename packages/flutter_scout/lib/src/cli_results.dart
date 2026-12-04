@@ -808,6 +808,9 @@ extension _CliResults on FlutterScoutCli {
             result['textTarget'] as Map<String, dynamic>,
           ),
         if (result['activation'] != null) 'activation': result['activation'],
+        // What dismiss found on top, the means it used and whether that
+        // surface is gone: the receipt's answer, never dropped.
+        if (result['dismissal'] is Map) 'dismissal': result['dismissal'],
         if (result['expectation'] != null) 'expectation': result['expectation'],
         if (result['expectedLogMatched'] != null)
           'expectedLogMatched': result['expectedLogMatched'],
@@ -908,6 +911,7 @@ extension _CliResults on FlutterScoutCli {
           result['textTarget'] as Map<String, dynamic>,
         ),
       if (result['activation'] != null) 'activation': result['activation'],
+      if (result['dismissal'] is Map) 'dismissal': result['dismissal'],
       if (result['fieldResults'] is List)
         'fieldResults': [
           for (final field in result['fieldResults'] as List)

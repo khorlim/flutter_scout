@@ -4,6 +4,34 @@ import 'package:flutter_scout/flutter_scout.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('a dismiss receipt keeps what it closed, or that it did not', () {
+    final cli = FlutterScoutCli();
+    const dismissal = <String, Object?>{
+      'target': {'kind': 'route', 'routeType': 'DialogRoute'},
+      'means': 'navigator_maybe_pop',
+      'targetGone': false,
+      'closed': false,
+      'topAfter': {'kind': 'route', 'routeType': 'DialogRoute'},
+    };
+    final notClosed = cli.debugCompactActionResult({
+      'ok': false,
+      'action': 'dismiss',
+      'result': 'not_closed',
+      'activation': {'dispatched': true},
+      'dismissal': dismissal,
+      'error': {'code': 'dismiss_not_closed', 'message': 'still there'},
+    });
+    expect(notClosed['dismissal'], dismissal);
+    final closed = cli.debugCompactActionResult({
+      'ok': true,
+      'action': 'dismiss',
+      'result': 'closed',
+      'dismissal': {...dismissal, 'targetGone': true, 'closed': true},
+    });
+    expect((closed['dismissal'] as Map)['closed'], isTrue);
+    expect(closed['result'], 'closed');
+  });
+
   test('failed action diagnostics summarize trees without losing safety', () {
     final cli = FlutterScoutCli();
     final snapshot = _largeSnapshot();

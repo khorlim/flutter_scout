@@ -280,8 +280,21 @@ terminates the running app for any change). iOS needs AXe
 table: [system-dialogs.md](references/system-dialogs.md).
 
 Close a menu, popover, sheet or dialog with `{method:'dismiss'}`; there is no
-key-press action. An open text-selection toolbar or context menu closes first
-(as Escape does), so dismiss never pops the screen under it. A menu opened before a hot reload keeps the items it was
+key-press action. Dismiss closes the topmost thing by its one safe means and
+never taps an app control or pops a page (that is `back`): a context menu or
+text toolbar closes as Escape does; a custom overlay's dismissible barrier
+gets one tap at a point whose hit test reaches the barrier first; a dialog,
+sheet, popup or non-opaque route is popped by `maybePop`; a focused field with
+nothing over the page is unfocused. The receipt's `dismissal` names `target`
+(`kind`, route facts, label), `means`, `targetGone`, `closed`, `closedText`
+and `topAfter`. `ok` means the target is gone (`result:'closed'`, or
+`'replaced'` when a new dialog/sheet appeared). A target still there after
+settling fails `dismiss_not_closed` (dispatched: observe, reconcile, decide);
+`no_safe_dismiss` (a `PopScope` that declines, a barrier that ignores taps)
+and `nothing_to_dismiss` sent nothing and free the hand. Their
+`dismissal.closeControls` lists close-like handles (`btn.close`, "OK") to tap
+yourself if the task allows. Never tap "blank space" to close a popup: that
+point may be a control. A menu opened before a hot reload keeps the items it was
 built with: dismiss and reopen it to see reloaded code.
 
 Prefer exact observed handles, then unique visible text. Ambiguity requires
