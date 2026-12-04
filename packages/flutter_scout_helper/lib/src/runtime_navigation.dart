@@ -1560,6 +1560,8 @@ extension _RuntimeNavigation on FlutterScoutRuntime {
       if (resolution.safePoint != null)
         'safePoint': [resolution.safePoint!.dx, resolution.safePoint!.dy],
       if (resolution.reason != null) 'reason': resolution.reason,
+      if (resolution.inputBlockedBy case final block?)
+        'inputBlockedBy': block.toJson(),
       'candidateCount': resolution.candidates.length,
       'candidatesReturned': candidates.length,
       'candidatesTruncated': candidates.length < resolution.candidates.length,

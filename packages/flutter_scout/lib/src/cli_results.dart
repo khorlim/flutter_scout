@@ -1586,6 +1586,7 @@ extension _CliResults on FlutterScoutCli {
       'heuristicScore': surface['heuristicScore'],
     if (surface['scoreKind'] != null) 'scoreKind': surface['scoreKind'],
     if (surface['instance'] != null) 'instance': surface['instance'],
+    if (surface['input'] != null) 'input': surface['input'],
   };
 
   Map<String, Object?> _compactDelta(Map delta) {

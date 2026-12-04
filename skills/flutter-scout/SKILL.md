@@ -245,6 +245,12 @@ A row covered by a floating button has no handle until it is scrolled clear.
 A control lying under another control (an empty calendar slot under a booking
 card) is never named after the text of the control over it, and a tap on it
 is refused as covered (`occluded`): tap the control on top, by its own handle.
+A dialog whose content no pointer can reach yet keeps its name and lists its
+own controls with `hitTestable: false`, and `activeSurface.input` says why
+(`{status: 'blocked', blockedBy: 'AbsorbPointer', owner: 'Navigator'}`: a
+navigation made between frames holds input until the app's next frame). A
+tap on such a control is refused `notHitTestable` with `inputBlockedBy`,
+not `occluded`. Observe again once the app renders (check `rendering`).
 A swipe that moves nothing fails with `swipe_no_effect` (its `target` names
 the widget it landed on): observe, reconcile, bring the row into view and
 swipe the row's own handle.
