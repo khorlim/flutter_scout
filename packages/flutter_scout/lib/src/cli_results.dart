@@ -2129,6 +2129,8 @@ extension _CliResults on FlutterScoutCli {
         action: action,
         sinceCursor: logCursor,
         timeout: _hotUpdateAcknowledgementTimeout(action),
+        toolCpuSeconds: () => _processTreeCpuSeconds(pid),
+        cpuAtSignal: cpuAtSignal,
       );
       logsStopwatch.stop();
       final ackMs = DateTime.now().difference(started).inMilliseconds;
@@ -2651,12 +2653,24 @@ extension _CliResults on FlutterScoutCli {
     }, callTimeout),
   );
 
+  /// Waits for Flutter to acknowledge a reload or restart. [timeout] is the
+  /// quiet window: like launch's idle timeout, the wait goes on past it while
+  /// the Flutter tool keeps printing or using CPU, up to
+  /// [_hotUpdateAcknowledgementHardLimit], so a slow restart of a large app
+  /// ends with Flutter's own outcome instead of an unknown one.
   Future<Map<String, Object?>> _waitForHotUpdateAcknowledgement({
     required String action,
     required int sinceCursor,
     required Duration timeout,
+    Future<double?> Function()? toolCpuSeconds,
+    Future<double?>? cpuAtSignal,
   }) async {
-    final deadline = DateTime.now().add(timeout);
+    final started = DateTime.now();
+    final hardDeadline = started.add(_hotUpdateAcknowledgementHardLimit);
+    final progress = _HotUpdateAckProgress(quietWindow: timeout, now: started);
+    var nextProgressCheck = started.add(timeout);
+    double? lastCpu;
+    var cpuBaselineRead = false;
     final scanner = _HotUpdateAckScanner(
       action: action,
       startCursor: sinceCursor,
@@ -2709,9 +2723,27 @@ extension _CliResults on FlutterScoutCli {
           return outcome;
         }
       }
-      if (!DateTime.now().isBefore(deadline)) break;
+      final now = DateTime.now();
+      if (!now.isBefore(hardDeadline)) break;
+      if (!now.isBefore(nextProgressCheck)) {
+        if (!cpuBaselineRead) {
+          // Read lazily so an acknowledged update never waits for `ps`.
+          cpuBaselineRead = true;
+          lastCpu = await cpuAtSignal;
+        }
+        final cpu = toolCpuSeconds == null ? null : await toolCpuSeconds();
+        final keepWaiting = progress.check(
+          now: now,
+          lastToolOutputAt: scanner.lastToolOutputAt,
+          cpuSecondsSinceLastCheck: _cpuDelta(lastCpu, cpu),
+        );
+        if (cpu != null) lastCpu = cpu;
+        if (!keepWaiting) break;
+        nextProgressCheck = now.add(_hotUpdateAcknowledgementProgressStep);
+      }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
+    final waitedSeconds = DateTime.now().difference(started).inSeconds;
     return {
       'ok': false,
       'timedOut': true,
@@ -2719,7 +2751,40 @@ extension _CliResults on FlutterScoutCli {
       'cursor': scanner.cursor,
       'message':
           'Timed out waiting for the Flutter tool to acknowledge $action. The previous runtime was not accepted as updated.',
+      'waitedSeconds': waitedSeconds,
+      'waitEnd': progress.extended && !DateTime.now().isBefore(hardDeadline)
+          ? 'hard_limit'
+          : 'quiet_window',
       ...scanner.progressFacts(DateTime.now()),
+    };
+  }
+
+  /// The last hot update as status, health and doctor report it. When its
+  /// acknowledgement timed out, the run log is read again so the agent learns
+  /// whether that update finished, failed or is still pending, without
+  /// sending another signal.
+  Object? _lastHotUpdateWithOutcome() {
+    final last = _readSessionMeta()?['lastHotUpdate'];
+    if (last is! Map) return last;
+    final pending = last['pendingAcknowledgement'];
+    if (pending is! Map) return last;
+    final outcome = _reconcilePendingHotUpdateAcknowledgement();
+    return <String, Object?>{
+      ...last.cast<String, Object?>(),
+      'pendingAcknowledgement': <String, Object?>{
+        ...pending.cast<String, Object?>(),
+        if (outcome == null) ...<String, Object?>{
+          'status': 'unknown',
+          'message':
+              'Scout cannot read the outcome from this run\'s log (the run '
+              'was replaced or its log is unavailable).',
+        } else ...<String, Object?>{
+          'status': outcome['status'],
+          'message': outcome['message'],
+          'checkedAt': DateTime.now().toUtc().toIso8601String(),
+          if (outcome['logWindowGap'] == true) 'logWindowGap': true,
+        },
+      },
     };
   }
 
@@ -2776,9 +2841,54 @@ extension _CliResults on FlutterScoutCli {
   }
 }
 
+/// The quiet window of an acknowledgement wait: how long the Flutter tool may
+/// show no progress (no output, no CPU) before Scout stops waiting.
 Duration _hotUpdateAcknowledgementTimeout(String action) => action == 'restart'
     ? const Duration(seconds: 30)
     : const Duration(seconds: 60);
+
+/// The most one acknowledgement wait takes, however busy the Flutter tool is.
+const Duration _hotUpdateAcknowledgementHardLimit = Duration(seconds: 180);
+
+/// How often a wait past its quiet window samples the tool's CPU.
+const Duration _hotUpdateAcknowledgementProgressStep = Duration(seconds: 5);
+
+/// CPU seconds the Flutter tool tree must use between two checks to count as
+/// working. The same bar classifies an acknowledgement timeout.
+const double _hotUpdateProgressCpuSeconds = 0.25;
+
+/// Decides whether an acknowledgement wait past its quiet window goes on:
+/// only while the Flutter tool printed or used CPU within the quiet window.
+final class _HotUpdateAckProgress {
+  _HotUpdateAckProgress({required this.quietWindow, required DateTime now})
+    : _lastCheckAt = now,
+      _lastProgressAt = now;
+
+  final Duration quietWindow;
+  DateTime _lastCheckAt;
+  DateTime _lastProgressAt;
+
+  /// Whether any check kept the wait going past its first quiet window.
+  bool extended = false;
+
+  /// Records one check and returns whether to keep waiting.
+  bool check({
+    required DateTime now,
+    required DateTime? lastToolOutputAt,
+    required double? cpuSecondsSinceLastCheck,
+  }) {
+    final printed =
+        lastToolOutputAt != null && lastToolOutputAt.isAfter(_lastCheckAt);
+    final usedCpu =
+        cpuSecondsSinceLastCheck != null &&
+        cpuSecondsSinceLastCheck >= _hotUpdateProgressCpuSeconds;
+    if (printed || usedCpu) _lastProgressAt = now;
+    _lastCheckAt = now;
+    final keepWaiting = now.difference(_lastProgressAt) < quietWindow;
+    if (keepWaiting) extended = true;
+    return keepWaiting;
+  }
+}
 
 /// What Scout observed after Flutter acknowledged a hot update.
 final class _PostHotUpdateObservation {
@@ -3223,7 +3333,8 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
   final zombie = state != null && state.startsWith('Z');
   final stopped = state != null && state.startsWith('T');
   final cpuAdvanced =
-      cpuSecondsSinceSignal != null && cpuSecondsSinceSignal >= 0.25;
+      cpuSecondsSinceSignal != null &&
+      cpuSecondsSinceSignal >= _hotUpdateProgressCpuSeconds;
   final recentOutput =
       toolLineCount > 0 && (sinceOutput is! int || sinceOutput <= 15);
   final toolState = !toolAlive || zombie
@@ -3234,6 +3345,8 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
       : 'silent';
   final ackText = action == 'restart' ? 'Restarted application' : 'Reloaded';
   final logsCommand = 'flutter-scout --app <name> logs --contains "$ackText"';
+  const statusCommand = 'flutter-scout --app <name> status';
+  const outcomeField = 'lastHotUpdate.pendingAcknowledgement.status';
   final message = switch (toolState) {
     'not_alive' =>
       'The Flutter tool (pid $pid) exited before acknowledging the $action, '
@@ -3241,8 +3354,10 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
     'in_progress' =>
       '${runtimeReplaced ? 'The app already runs a new runtime, so the restart most likely completed, but Flutter has not printed its acknowledgement yet.' : 'The Flutter tool is still working on the $action (${secondsSinceSignal}s since the signal).'} '
           'Do not send another $action: Flutter ignores reload and restart '
-          'signals while one is in progress. Check `$logsCommand` or '
-          '`status` before retrying.',
+          'signals while one is in progress. Run `$statusCommand` and read '
+          '`$outcomeField`: completed_late means the $action finished and the '
+          'new code is live, rejected_late means it failed, still_pending '
+          'means wait and run status again.',
     _ =>
       'The Flutter tool (pid $pid${state == null ? '' : ', process state $state'}) '
           'printed nothing and used no measurable CPU in '
@@ -3254,9 +3369,10 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
       'Relaunch with flutter-scout ensure (or launch --replace) to get a reload-capable run',
     ],
     'in_progress' => <String>[
-      'Wait, then run $logsCommand',
-      'Run flutter-scout --app <name> status',
-      'Retry the $action only after the logs show it finished or failed',
+      'Wait, then run $statusCommand and read $outcomeField',
+      'completed_late: the $action finished; do not send it again',
+      'rejected_late: fix the reported reason, then retry the $action',
+      'still_pending: wait and run status again; $logsCommand shows the tool output',
     ],
     _ => <String>[
       'Run $logsCommand once more after a short wait',
@@ -3277,6 +3393,8 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
     if (runtimeReplaced) 'runtimeReplaced': true,
     if (previousStillPending) 'previousHotUpdateStillPending': true,
     if (acknowledgement['logWindowGap'] == true) 'logWindowGap': true,
+    'waitedSeconds': ?acknowledgement['waitedSeconds'],
+    'waitEnd': ?acknowledgement['waitEnd'],
     'retrySafe': toolState != 'in_progress',
     'nextSteps': nextSteps,
   };

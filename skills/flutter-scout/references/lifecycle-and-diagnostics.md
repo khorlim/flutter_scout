@@ -172,21 +172,26 @@ Source verification still runs.
 - `reload_source_mismatch` / `restart_source_mismatch`: `error.mismatchedFiles`
   lists the project-relative Dart files the VM still runs differently. Save
   them and repeat the command; if a reload mismatch persists, restart.
-- `reload_ack_timeout` / `restart_ack_timeout`: `error.toolState` says why.
+- `reload_ack_timeout` / `restart_ack_timeout`: Scout waits for Flutter's
+  acknowledgement while the Flutter tool shows progress (new output or CPU),
+  and stops after 30 s (restart) or 60 s (reload) without progress, or at
+  180 s in all (`error.waitEnd`: `quiet_window` or `hard_limit`). So a slow
+  restart of a large app normally returns its real outcome. If it still times
+  out, `error.toolState` says why:
   - `not_alive`: the Flutter tool exited. Relaunch with `ensure`.
   - `in_progress`: the tool is still working (it printed output, used CPU, or
     the app already runs a new runtime). Do not send another signal: Flutter
-    ignores reload and restart signals while one is running. Check
-    `logs --contains "Restarted application"` (or `"Reloaded"`) or `status`,
-    and retry only after it finished or failed.
+    ignores reload and restart signals while one is running. Run `status`
+    and read `lastHotUpdate.pendingAcknowledgement.status`: `completed_late`
+    (finished; the new code is live), `rejected_late` (failed; `message` says
+    why) or `still_pending` (wait and run `status` again). `unknown` means
+    the run was replaced or its log is gone.
   - `silent`: the tool printed nothing and used no CPU since the signal. It
     may be hung. Check logs once more, then `stop --clear-session` and relaunch.
 
   `lastToolLine`, `secondsSinceSignal`, `toolCpuSecondsSinceSignal` and
   `processState` are the facts behind that classification. The next `reload`
-  or `restart` reports `previousHotUpdate.status` (`completed_late`,
-  `rejected_late` or `still_pending`) for the timed-out one. `status` does not
-  report it yet.
+  or `restart` also reports `previousHotUpdate.status` for the timed-out one.
 
 When `status` reports ownership loss, `ensure` preserves the running app and
 the ownership-loss diagnosis instead of claiming Scout still owns it. Use

@@ -25,6 +25,90 @@ void main() {
     );
   });
 
+  group('acknowledgement wait past its quiet window', () {
+    final cli = FlutterScoutCli();
+    const quiet = Duration(seconds: 30);
+
+    test('a silent tool ends the wait at the quiet window', () {
+      expect(
+        cli.debugHotUpdateAckWaitDecisions(
+          quietWindow: quiet,
+          checks: const [(30, false, 0.1)],
+        ),
+        [false],
+      );
+    });
+
+    test('a working tool keeps it going until it is quiet for the window', () {
+      expect(
+        cli.debugHotUpdateAckWaitDecisions(
+          quietWindow: quiet,
+          checks: const [
+            (30, false, 12.0), // compiling
+            (35, true, 0.0), // printed
+            (40, false, 0.0),
+            (60, false, 0.1),
+            (65, false, 0.0), // 30s since the last progress
+          ],
+        ),
+        [true, true, true, true, false],
+      );
+      expect(
+        cli.debugHotUpdateAcknowledgementHardLimit,
+        const Duration(seconds: 180),
+      );
+    });
+  });
+
+  test('status reports whether a timed-out restart finished later', () async {
+    await _withTempCwd(() async {
+      final session = Directory('.flutter_scout')..createSync();
+      File(p.join(session.path, 'session_meta.json')).writeAsStringSync(
+        jsonEncode({
+          'mode': 'attach_only',
+          'state': 'ready',
+          'runId': 'run-1',
+          'lastHotUpdate': {
+            'action': 'restart',
+            'ok': false,
+            'runId': 'run-1',
+            'pendingAcknowledgement': {
+              'action': 'restart',
+              'sinceCursor': 0,
+              'timedOutAt': '2026-12-07T00:00:31.000Z',
+            },
+          },
+        }),
+      );
+      final log = File(p.join(session.path, 'logs.txt'));
+      log.writeAsStringSync(
+        '[2026-12-07T00:00:05.000Z] [FLUTTER_STDOUT] Performing hot restart...\n',
+      );
+
+      Future<Map<String, Object?>> pending() async {
+        final out = _StatusCapture();
+        await IOOverrides.runZoned(
+          () => FlutterScoutCli().run(['status']),
+          stdout: () => out,
+        );
+        final status = jsonDecode(out.text) as Map<String, dynamic>;
+        return ((status['lastHotUpdate'] as Map)['pendingAcknowledgement']
+                as Map)
+            .cast<String, Object?>();
+      }
+
+      expect((await pending())['status'], 'still_pending');
+
+      log.writeAsStringSync(
+        '[2026-12-07T00:00:45.000Z] [FLUTTER_STDOUT] Restarted application in 40,120ms.\n',
+        mode: FileMode.append,
+      );
+      final done = await pending();
+      expect(done['status'], 'completed_late');
+      expect(done['message'], contains('Restarted application'));
+    });
+  });
+
   group('post hot-update inspection', () {
     Map<String, dynamic> waitStableResponse({
       String state = 'stable',
@@ -334,7 +418,11 @@ void main() {
       expect(diagnosis['secondsSinceSignal'], 30);
       expect(diagnosis['message'], contains('Do not send another restart'));
       expect(
-        (diagnosis['nextSteps']! as List).first,
+        diagnosis['message'],
+        contains('lastHotUpdate.pendingAcknowledgement.status'),
+      );
+      expect(
+        (diagnosis['nextSteps']! as List).last,
         contains('logs --contains "Restarted application"'),
       );
     });
@@ -2631,4 +2719,21 @@ Future<void> _runGit(String repository, List<String> arguments) async {
   if (result.exitCode != 0) {
     throw StateError('git ${arguments.join(' ')} failed: ${result.stderr}');
   }
+}
+
+class _StatusCapture implements Stdout {
+  final _buffer = StringBuffer();
+  String get text => _buffer.toString();
+
+  @override
+  void writeln([Object? object = '']) => _buffer.writeln(object);
+
+  @override
+  void write(Object? object) => _buffer.write(object);
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

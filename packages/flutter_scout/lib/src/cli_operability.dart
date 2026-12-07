@@ -48,7 +48,7 @@ extension _CliOperability on FlutterScoutCli {
         'session': _sessionModeInfo(),
         if (_readDeviceInfo() != null) 'deviceInfo': _readDeviceInfo(),
         'runtimeObservation': runtimeObservation,
-        'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+        'lastHotUpdate': _lastHotUpdateWithOutcome(),
         'logCursor': _currentLogCursor(),
       };
     }
@@ -116,7 +116,7 @@ extension _CliOperability on FlutterScoutCli {
       'session': _sessionModeInfo(),
       if (_readDeviceInfo() != null) 'deviceInfo': _readDeviceInfo(),
       'runtimeObservation': runtimeObservation,
-      'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+      'lastHotUpdate': _lastHotUpdateWithOutcome(),
       'healthy':
           blocking.isEmpty && blockingLogSignals.isEmpty && degradedNodes == 0,
     };
