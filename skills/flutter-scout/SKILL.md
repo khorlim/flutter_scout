@@ -362,6 +362,17 @@ handle), search with `{method:'reveal', params:{text:'Name',
 within:'scroll.<id>', direction:'down'|'up'}}` (bounded, restored on
 failure).
 
+Touches Scout did not send (a finger, the simulator's touch tool, a held
+mouse button) may stay down while Scout acts: its tap is a second pointer and
+lands wherever the app takes one. When that pointer is dragging the list that
+holds the target, Flutter ignores the list's content until it lifts, so the
+tap is refused with `pointer_held_elsewhere`, nothing sent, and
+`details.heldBy` names the pointer and the scroll handle; the list's controls
+stay in the scene with `hitTestable: false`. Any other refusal while such a
+pointer is down lists it in `details.heldPointers` (where it went down, on
+which control, for how long). Scout's own `drag-start` still holds the hand
+alone (`held_drag_active`).
+
 Sensitive input belongs in agent JSON stdin through the client, never shell
 arguments or printed results. Values typed into credential fields (password,
 PIN, OTP, token, card number, or a field the app marks sensitive) are scrubbed

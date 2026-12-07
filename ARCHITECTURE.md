@@ -63,6 +63,7 @@ accessible because all parts share one library).
 | `runtime_nodes.dart` | Node post-processing: compaction, label inference, id disambiguation, visual tree, geometry helpers. *(largest part; a future split candidate.)* |
 | `runtime_switch_labels.dart` | Conservative structural label aliases for ordinary settings rows containing one switch. |
 | `runtime_internals.dart` | Low-level pointer dispatch, tree walk, factual before/after delta, and `_ok`/`_fail` routing. |
+| `runtime_held_pointers.dart` | Pointers the platform holds down that Scout did not send (an observe-only global pointer route), the Scrollable such a pointer drags (its content stays perceived, not hit-testable), and the `pointer_held_elsewhere` / `heldPointers` facts a refused target reports. |
 | `runtime_input_work.dart` | Counting zone around Scout's pointer dispatch: the timers, microtasks and Flutter continuations an input started, the work it cannot follow (`busy`), and the idle proof that ends the late-change window early. |
 | `runtime_painted_state.dart` | State an app only paints: render-subtree paint facets, the receipt's `paintOnlyChange`, and the scene's `stateHints`. Never infers a state. |
 | `runtime_privacy.dart` | Earliest-source sensitive-field classification, value tokens, recursive response redaction, and recorder/action echo protection. |

@@ -586,7 +586,7 @@ extension _RuntimeNodes on FlutterScoutRuntime {
       }
       // TickerMode(enabled:false) does NOT hide — it only pauses tickers; the
       // subtree stays visible and hit-testable (see _hidesSubtree).
-      return widget is IgnorePointer && _ignoresPointer(ancestor);
+      return widget is IgnorePointer && _ignorePointerHidesSubtree(ancestor);
     }
 
     final memo = _ancestorMemo;

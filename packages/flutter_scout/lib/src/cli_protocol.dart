@@ -62,6 +62,7 @@ const Set<String> _knownPreDispatchErrors = <String>{
   'run_mismatch',
   'idempotency_conflict',
   'held_drag_active',
+  'pointer_held_elsewhere',
   'missing_target',
   'missing_text',
   'missing_values',

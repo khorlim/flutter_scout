@@ -495,7 +495,7 @@ extension _RuntimeInternals on FlutterScoutRuntime {
         !_isSubtreeOnActiveHitPath(element)) {
       return true;
     }
-    if (widget is IgnorePointer) return _ignoresPointer(element);
+    if (widget is IgnorePointer) return _ignorePointerHidesSubtree(element);
     return false;
   }
 
