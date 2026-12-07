@@ -63,7 +63,7 @@ await scout.act(scene.viewRevision, {method: 'system-tap', args: ['sys.allow']})
 ```
 
 ```bash
-node <client> call --app task --brief act '{"viewRevision":5,"action":{"method":"system-tap","args":["sys.allow"]}}'
+node <client> call --app task --compact act '{"viewRevision":5,"action":{"method":"system-tap","args":["sys.allow"]}}'
 ```
 
 Answer only when the user's task says which answer to give. `system-tap`

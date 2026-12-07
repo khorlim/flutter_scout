@@ -1,7 +1,7 @@
 #!/bin/sh
 # scout-call: the shell bridge's `call` and `stop` without starting node.
 #
-#   scout-call --app <name> [--socket <path>] [--brief] <method> [json|-]
+#   scout-call --app <name> [--socket <path>] [--brief|--compact] <method> [json|-]
 #   scout-call stop --app <name>            # close Scout and the bridge
 #   scout-call serve --app <name> [...]     # same as agent_client.mjs serve
 #
@@ -53,8 +53,8 @@ fail() {
   exit $exit_code
 }
 
-usage='Usage: scout-call --app <name> [--socket <path>] [--brief] <method> [json|-] | stop --app <name> | serve --app <name>'
-typeset app= socket= brief=
+usage='Usage: scout-call --app <name> [--socket <path>] [--brief|--compact] <method> [json|-] | stop --app <name> | serve --app <name>'
+typeset app= socket= brief= compact=
 typeset -a positional
 while (( $# )); do
   case $1 in
@@ -63,6 +63,7 @@ while (( $# )); do
       if [[ $1 == --app ]]; then app=$2; else socket=$2; fi
       shift 2 ;;
     --brief) brief=1; shift ;;
+    --compact) brief=1; compact=1; shift ;;
     --binary|--interval-ms|--max-items) (( $# >= 2 )) || fail usage "$1 needs a value" not_dispatched 2; shift 2 ;;
     --no-overlay|--foreground) shift ;;
     *) positional+=("$1"); shift ;;
@@ -127,9 +128,10 @@ if [[ $json != - && -n $json && $method == (act|start|steps) ]]; then
     params="{\"argv\":true,${params#[[:space:]]#\{}"
   fi
 fi
-# `method` and `brief` follow `params`, so nothing inside params can
-# replace them.
-typeset request="{\"params\":$params,\"method\":\"$method\"${brief:+,\"brief\":true}}"
+# `method`, `brief` and `compact` follow `params`, so nothing inside params
+# can replace them. compact also sends brief: a bridge that predates compact
+# then answers brief.
+typeset request="{\"params\":$params,\"method\":\"$method\"${brief:+,\"brief\":true}${compact:+,\"compact\":true}}"
 
 typeset -i timeout=150
 if [[ $method == watch && $params =~ '"wait"[[:space:]]*:[[:space:]]*true' &&
