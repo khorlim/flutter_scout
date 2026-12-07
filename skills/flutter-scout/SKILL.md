@@ -83,25 +83,41 @@ to that socket from zsh without starting node (about 5 ms a call against
 35 ms, and far less on a loaded Mac) and falls back to node by itself where
 zsh is missing. `node <client> call` (scripts/agent_client.mjs) takes the
 same arguments and gives the same replies. Each call prints one JSON line,
-`ok` first; exit code 0 means `ok:true`. Pass `--brief` on every call: it
-drops only repeated protocol metadata (capability tables, timings, versions,
-IDs, coordinate-frame boilerplate) and keeps every outcome, failure,
-omission and safety field, so a scene is read without a parsing script.
-Spell both paths out in every command because shell variables do not persist
-between tool calls.
+`ok` first; exit code 0 means `ok:true`. Pass `--compact` on every call and
+read the reply as it is; never pipe it through a parsing script. It is the
+brief reply reshaped for decisions: `ok`, `error`, `dispatch`,
+`viewRevision`, `screen` and `surface` first, then `settle` (with
+`sinceInput`: what appeared, went or changed); a plain enabled control is
+just its handle in `view.interactables`, and a control is an object only
+for what is notable (`enabled:false`, `selected`, `checked`, `toggled`,
+`expanded`, `hitTestable:false`, a label its handle does not spell). Nulls,
+empty lists, scene counters, view descriptions (screen evidence,
+signatures, viewport, perception) and a successful receipt's protocol
+bookkeeping (identity, idempotency, stability samples, the target node,
+and its delta when `settle` reports the change) are left out. Failures,
+omissions and safety facts all stay: an error and a failed receipt are
+whole, as are `omitted`/`omittedSections`, `actionable`,
+`inputBlockedReason`, `blockedBy`, `hand`, rendering status (all its facts
+when not active), `safetyEvidenceStatus`, `runtimeHealth`,
+`postcondition`, `systemDialog`, warnings, errors and `events`.
+`--brief` is the fuller form (it drops only repeated protocol metadata:
+capability tables, timings, versions, IDs, coordinate-frame boilerplate);
+use it when you need what compact leaves out, or `query inspect` for one
+section. Spell both paths out in every command because shell variables do
+not persist between tool calls.
 
 ```bash
 node <client> serve --app task
-<call> --app task --brief observe
-<call> --app task --brief act '{"viewRevision":7,"action":{"method":"tap","args":["btn.save"]}}'
-<call> --app task --brief taps '{"viewRevision":7,"targets":["btn.6","btn.0","btn.1","btn.5"],"allowUnrelatedChanges":true}'
-<call> --app task --brief steps '{"viewRevision":7,"actions":[{"method":"input","args":["AI Smoke"],"params":{"target":"field.customer_name"}},{"method":"tap","args":["btn.save"]}]}'
-<call> --app task --brief query '{"method":"locate","params":{"text":"Save"}}'
-<call> --app task --brief act '{"viewRevision":8,"action":{"method":"input","args":["AI Smoke"],"params":{"target":"field.customer_name"}}}'
-<call> --app task --brief act - <<'JSON'
+<call> --app task --compact observe
+<call> --app task --compact act '{"viewRevision":7,"action":{"method":"tap","args":["btn.save"]}}'
+<call> --app task --compact taps '{"viewRevision":7,"targets":["btn.6","btn.0","btn.1","btn.5"],"allowUnrelatedChanges":true}'
+<call> --app task --compact steps '{"viewRevision":7,"actions":[{"method":"input","args":["AI Smoke"],"params":{"target":"field.customer_name"}},{"method":"tap","args":["btn.save"]}]}'
+<call> --app task --compact query '{"method":"locate","params":{"text":"Save"}}'
+<call> --app task --compact act '{"viewRevision":8,"action":{"method":"input","args":["AI Smoke"],"params":{"target":"field.customer_name"}}}'
+<call> --app task --compact act - <<'JSON'
 {"viewRevision":9,"action":{"method":"input","args":["<pin>"],"params":{"target":"field.staff_pin"}}}
 JSON
-<call> --app task --brief watch '{"condition":{"gone":"Data sync"},"timeoutMs":90000,"wait":true}'
+<call> --app task --compact watch '{"condition":{"gone":"Data sync"},"timeoutMs":90000,"wait":true}'
 <call> --app task disconnect   # before reload/restart
 <call> stop --app task         # closes Scout and the bridge
 ```
@@ -138,7 +154,9 @@ and returns the latest scene. Eyes continue independently while the hand runs.
 Response shape: observe, watch, act and taps all carry the revision for your
 next decision at the top level as `viewRevision`. The screen is `view` on
 observe and watch, and `scene.view` on act, taps and rejected hand requests
-(`scene.viewRevision` equals the top-level one). act and taps keep every
+(`scene.viewRevision` equals the top-level one; with `--compact` it is
+only at the top level, and `screen` and `surface` are lifted there from the
+view). act and taps keep every
 intervening alert in `events` and only count plain view updates
 (`viewEvents`). Visible strings are in
 `view.visibleText`, controls in `view.interactables` (each with `id`, `kind`,

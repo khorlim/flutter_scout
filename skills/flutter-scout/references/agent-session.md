@@ -142,11 +142,30 @@ process that owns one `ScoutAgent` and listens on a Unix socket (default
 `$TMPDIR/flutter-scout-<uid>/<name>.sock`, directory 0700, socket 0600). It
 prints `{type:'serving', socket, pid, log, scene}` once connected, or the
 connect error, and reuses a live bridge for the same app. `call --app <name>
-[--brief] <method> [json|-]` sends one request and prints one JSON line (exit
-0 iff `ok:true`). `--brief` removes repeated protocol metadata at any depth
-(capabilities, timings, protocol versions, command/run ids, coordinate-frame
-and physical-pixel duplicates) and nothing else: outcomes, errors, dispatch,
-omissions and safety fields stay. Methods mirror the client with named fields: `act {viewRevision,
+[--brief|--compact] <method> [json|-]` sends one request and prints one JSON
+line (exit 0 iff `ok:true`). `--brief` removes repeated protocol metadata at
+any depth (capabilities, timings, protocol versions, command/run ids,
+coordinate-frame and physical-pixel duplicates) and nothing else: outcomes,
+errors, dispatch, omissions and safety fields stay. `--compact` (the one to
+use by default) reshapes the brief reply to be read without a parser:
+`ok`, `error`, `dispatch`, `actionId`, `viewRevision`, then `screen` and
+`surface` lifted from the view, then `settle`, the rest, and `scene` last
+(its revision only at the top level). `view.interactables` lists a plain
+enabled control as its handle string and any other as `{id, ...}` with
+only the notable facts (`enabled:false`, `selected`, `checked`, `toggled`,
+`expanded`, `hitTestable:false`, a `label` the handle does not spell);
+scrollables keep `id`, `axis`, `atStart`, `atEnd`. It leaves out nulls,
+empty lists and objects, scene counters (`viewAgeMs`, `metrics`,
+`images`), view descriptions (`screenEvidence`, `viewSignature`,
+`visibleTextHash`, `viewport`, `perception`, an inactive keyboard,
+active rendering's detail) and, from a successful receipt only, protocol
+bookkeeping (identity, idempotency, generations, `stability`, `target`,
+`resolution`, before/after, and `delta` when the reply has `settle`). It
+never trims an error, a failed receipt, `settle`, `fieldValues`,
+`dismissal`, `blockedBy`, `omitted`, `omittedSections`, `actionable`,
+`inputBlockedReason`, `hand`, `safetyEvidenceStatus`, `runtimeHealth`,
+`postcondition`, warnings or `events`; rendering that is not active keeps
+all its facts. Methods mirror the client with named fields: `act {viewRevision,
 action, timeoutMs}`, `taps {viewRevision, targets, allowUnrelatedChanges,
 timeoutMs}`, `steps {viewRevision, actions, timeoutMs}`, `start`, `acknowledge {actionId}`, `reconcile {actionId,
 viewRevision}`, `next {timeoutMs}`, `watch {condition, timeoutMs, wait}`, `react`,
@@ -160,11 +179,12 @@ redact and whose handle names no credential; otherwise the call returns
 `watch` with `wait:true` is `watchUntil` (below); its call waits up to its
 `timeoutMs` plus 30 s.
 
-`scripts/scout-call --app <name> [--socket <path>] [--brief] <method>
-[json|-]` (and `scout-call stop --app <name>`) sends the same request
-without starting node: zsh opens the socket in-process. Its request line is
-`{"params":...,"method":...,"brief":true}`; the bridge applies `brief`
-itself and writes `ok` first in every reply. For act, start and steps it
+`scripts/scout-call --app <name> [--socket <path>] [--brief|--compact]
+<method> [json|-]` (and `scout-call stop --app <name>`) sends the same
+request without starting node: zsh opens the socket in-process. Its request
+line is `{"params":...,"method":...,"brief":true}` (plus `"compact":true`
+for `--compact`, so a bridge that predates compact answers brief); the
+bridge applies them itself and writes `ok` first in every reply. For act, start and steps it
 marks argv JSON inside params (`argv: true`), so typed values get the same
 stdin-only checks (`-` reads stdin and is not marked), and a bridge that
 predates a field refuses it with nothing sent. A missing bridge is

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ScoutAgent, briefResponse, stepDrift, stepHandles } from '../skills/flutter-scout/scripts/agent_client.mjs';
+import { ScoutAgent, briefResponse, compactResponse, stepDrift, stepHandles } from '../skills/flutter-scout/scripts/agent_client.mjs';
 
 const fakeBinary = fileURLToPath(new URL('./fixtures/fake_flutter_scout.mjs', import.meta.url));
 async function connectFake(mode) {
@@ -469,6 +469,65 @@ test('brief output drops protocol metadata but keeps outcome and safety fields',
       view: { screen: 'Chat', omittedSections: { reason: 'brief_mode' },
         safetyEvidenceStatus: 'complete', interactables: [{ id: 'btn.ok', label: 'OK', rect: [0, 0, 1, 1] }] } },
   });
+});
+
+test('compact output reads at a glance and keeps failure, omission and safety fields', () => {
+  const view = { ok: true, screen: 'Cart', screenEvidence: { kind: 'heuristic_inference' }, viewSignature: 'x',
+    visibleTextHash: 'abc', viewport: { logicalSize: [1, 2] }, perception: { visualStatus: 'known_perception_gaps' },
+    activeSurface: { kind: 'modal', label: 'Pay', source: 'widgetType', heuristicScore: 0.7, instance: 2 },
+    rendering: { status: 'active', framesEnabled: true, lifecycle: 'resumed', limitations: ['...'] },
+    keyboard: { visible: false, logicalInsetBottom: 0 }, idle: true,
+    visibleText: ['Total', 'Pay'], fieldValues: { 'field.note': '' },
+    interactables: [
+      { id: 'btn.pay', kind: 'btn', label: 'Pay', instance: 4, enabled: true },
+      { id: 'btn.pay_2', kind: 'btn', label: 'Pay', instance: 5, enabled: false },
+      { id: 'tab.cash', kind: 'tab', label: 'Cash', instance: 6, enabled: true, selected: true },
+      { id: 'btn.cart', kind: 'btn', label: 'Shopping cart', instance: 7, enabled: true, hitTestable: false }],
+    scrollables: [{ id: 'scroll.list', scopedId: 'scroll.list', parentId: null, nestingDepth: 0, axis: 'vertical',
+      axisDirection: 'down', positionAvailable: true, metricsAvailable: true, atStart: true, atEnd: false }],
+    omitted: { interactables: 3, recoverWith: { method: 'inspect' } }, omittedSections: { reason: 'brief_mode' },
+    stateHints: { controls: [{ ids: ['btn.a', 'btn.b'] }] }, errorsSinceCursor: [], structuredError: null,
+    safetyEvidenceStatus: 'complete' };
+  const receipt = { ok: true, result: 'changed', dispatch: 'dispatched', runtimeHealth: 'runtime_clean',
+    postcondition: 'postcondition_not_requested', identityStatus: 'validated', stability: { samples: [1, 2, 3] },
+    idempotency: { status: 'fresh' }, beforeSnapshotId: 'g1', delta: { newText: ['Pay'] }, target: { id: 'btn.pay' },
+    lateWindow: { ended: 'input_idle' }, warnings: ['look'], timings: { totalMs: 9 } };
+  const act = { ok: true, actionId: 'a1', result: receipt,
+    settle: { status: 'settled', trigger: 'screen', sinceInput: { changedControls: [{ id: 'tab.cash', selected: { before: null, after: true } }] } },
+    scene: { ok: true, type: 'ready', agentProtocol: 2, actionable: true, inputBlockedReason: null, viewRevision: 9,
+      viewAgeMs: 3, images: 'manual', metrics: { reads: 1 }, view, hand: { pendingAction: null, closed: false } },
+    events: [], viewEvents: 2, viewRevision: 9 };
+  const compact = compactResponse(act);
+  assert.deepEqual(Object.keys(compact).slice(0, 6), ['ok', 'actionId', 'viewRevision', 'screen', 'surface', 'settle']);
+  assert.deepEqual(compact.surface, { kind: 'modal', label: 'Pay' });
+  assert.deepEqual(compact.settle, act.settle);
+  assert.deepEqual(compact.result, { ok: true, result: 'changed', dispatch: 'dispatched', runtimeHealth: 'runtime_clean',
+    postcondition: 'postcondition_not_requested', lateWindow: { ended: 'input_idle' }, warnings: ['look'] });
+  assert.deepEqual(compact.scene, { actionable: true, view: {
+    rendering: { status: 'active' }, visibleText: ['Total', 'Pay'], fieldValues: { 'field.note': '' },
+    interactables: ['btn.pay', { id: 'btn.pay_2', enabled: false }, { id: 'tab.cash', selected: true },
+      { id: 'btn.cart', label: 'Shopping cart', hitTestable: false }],
+    scrollables: [{ id: 'scroll.list', axis: 'vertical', atStart: true, atEnd: false }],
+    omitted: { interactables: 3, recoverWith: { method: 'inspect' } }, omittedSections: { reason: 'brief_mode' },
+    stateHints: { controls: [{ ids: ['btn.a', 'btn.b'] }] }, safetyEvidenceStatus: 'complete' },
+  hand: { closed: false } });
+  // Without settle the receipt keeps its delta.
+  assert.deepEqual(compactResponse({ ok: true, result: receipt }).result.delta, { newText: ['Pay'] });
+
+  // A failure keeps its error and its receipt whole; a blocked scene keeps
+  // every safety fact, including rendering that is not active.
+  const failedReceipt = { ok: false, dispatch: 'dispatched', error: { code: 'dismiss_not_closed', details: { topAfter: null } },
+    stability: { samples: [1] }, target: { id: 'btn.x' }, structuredError: null };
+  const failed = compactResponse({ ok: false, error: failedReceipt.error, dispatch: 'dispatched', result: failedReceipt,
+    scene: { ok: false, actionable: false, inputBlockedReason: 'rendering_suspended', blockedBy: { code: 'x', details: { a: null } },
+      viewRevision: 3, view: { ...view, rendering: { status: 'suspended', framesEnabled: false } },
+      hand: { halted: 'agent_action_failed', unacknowledgedAction: 'a1' } }, viewRevision: 3 });
+  assert.deepEqual(failed.result, failedReceipt);
+  assert.deepEqual(failed.error, failedReceipt.error);
+  assert.deepEqual([failed.scene.ok, failed.scene.actionable, failed.scene.inputBlockedReason, failed.scene.blockedBy],
+    [false, false, 'rendering_suspended', { code: 'x', details: { a: null } }]);
+  assert.deepEqual(failed.scene.view.rendering, { status: 'suspended', framesEnabled: false });
+  assert.deepEqual(failed.scene.hand, { halted: 'agent_action_failed', unacknowledgedAction: 'a1' });
 });
 
 test('steps accept only exact-handle actions', () => {

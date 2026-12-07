@@ -1,5 +1,13 @@
 ## Unreleased
 
+- The shell bridge has `--compact` (`scout-call` and `agent_client.mjs
+  call`), now what the skill says to pass on every call: the brief reply
+  with `ok`, `error`, `dispatch`, `viewRevision`, `screen`, `surface` and
+  `settle` first, a plain enabled control as its handle string, and no
+  nulls, empty lists, scene counters, view descriptions or successful-
+  receipt bookkeeping. An error, a failed receipt and every omission and
+  safety field stay whole. A sample act reply (a real scene) goes from about
+  5.2 KB brief to 1.5 KB, so an agent reads it without piping it through a parser.
 - An agent connection that only observes or waits no longer halts with
   `agent_event_overflow` on a busy screen: unread plain view updates
   coalesce into the newest `view` event (`coalescedViews` counts the ones it

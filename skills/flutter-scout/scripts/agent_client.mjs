@@ -1007,21 +1007,22 @@ function sendBridge(socketPath, request, timeoutMs) {
   });
 }
 
-/** A socket request is `{method, params}`; `brief: true` beside them asks
- * for the brief reply (the shipped `scout-call` sends it, having no JSON
- * parser of its own). Typed values from process arguments are marked inside
+/** A socket request is `{method, params}`; `brief: true` or `compact: true`
+ * beside them asks for that reply (the shipped `scout-call` sends them,
+ * having no JSON parser of its own; with `compact` it also sends `brief`, so
+ * a bridge that predates compact still answers brief). Typed values from process arguments are marked inside
  * params (`argv: true`), so a bridge that predates a field refuses it with
  * nothing sent. */
 function bridgeRequest(request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return request;
-  const { brief: _brief, ...rest } = request;
+  const { brief: _brief, compact: _compact, ...rest } = request;
   return rest;
 }
 
 /** One reply line with `ok` first, so a shell client can read the outcome
  * from its first bytes. */
-function bridgeReply(response, brief) {
-  const value = brief ? briefResponse(response) : response;
+function bridgeReply(response, mode) {
+  const value = replyFor(response, mode);
   if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'ok')) return JSON.stringify(value);
   const { ok, ...rest } = value;
   return JSON.stringify({ ok, ...rest });
@@ -1070,7 +1071,7 @@ async function serveForeground(options, paths, report) {
         request = JSON.parse(data.slice(0, end));
         response = await bridge.handle(bridgeRequest(request));
       } catch (error) { response = errorResponse(error); }
-      socket.end(bridgeReply(response, request?.brief === true) + '\n');
+      socket.end(bridgeReply(response, { brief: request?.brief === true, compact: request?.compact === true }) + '\n');
       if (request?.method === 'close' && response.ok) shutdown();
       else armIdle();
     });
@@ -1117,6 +1118,175 @@ export function briefResponse(value) {
   return out;
 }
 
+const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** Copies [object] without the keys [drop] returns true for. */
+function without(object, drop) {
+  const out = {};
+  for (const [key, entry] of Object.entries(object)) if (!drop(key, entry)) out[key] = entry;
+  return out;
+}
+
+/** Scene bookkeeping a decision never reads: the client's own counters and
+ * constants. `actionable`, `inputBlockedReason`, `blockedBy`, `hand` and a
+ * failed `ok` stay. */
+const compactSceneDropped = new Set(['viewAgeMs', 'images', 'metrics', 'agentProtocol']);
+
+/** View detail that is description rather than decision: how the screen
+ * name was guessed, signatures and hashes, viewport and perception
+ * descriptions. Recover any of it with `query inspect`. */
+const compactViewDropped = new Set(['screenEvidence', 'routeGuess', 'surfaceOnly', 'viewSignature',
+  'visibleTextHash', 'viewport', 'perception', 'stateGeneration', 'errorCursor']);
+
+/** Bookkeeping a successful receipt repeats from the protocol (identity,
+ * idempotency, generations, stability samples; `stable` only when true)
+ * and what the returned scene and `settle` already say better (screen,
+ * surface, target node, resolution, before/after). A failed receipt is
+ * never trimmed. */
+const compactReceiptDropped = new Set(['messageType', 'commandName', 'stateGeneration', 'errorCursor', 'transport',
+  'runtimeHealthScope', 'idempotency', 'idempotencyKey', 'idempotencyKeyDigest', 'idempotencyKeySource',
+  'idempotencyScope', 'idempotencyScopeKey', 'expectedStateGeneration', 'deadlineEpochMs',
+  'beforeStateGeneration', 'afterStateGeneration', 'beforeSnapshotId', 'afterSnapshotId', 'stability',
+  'screen', 'screenEvidence', 'activeSurface', 'target', 'resolution', 'coordinateEvidence', 'action',
+  'transientViewSignatures', 'before', 'after', 'beforeSummary', 'afterSummary', 'sameSnapshot']);
+
+/** Whether [label], written as a handle, is what [id] already says
+ * (`btn.save` for "Save", `btn.save_2` for a second "Save"). */
+function labelInHandle(id, label) {
+  if (typeof label !== 'string') return false;
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const name = id.slice(id.indexOf('.') + 1);
+  return slug.length > 0 && (name === slug || name.replace(/_\d+$/, '') === slug);
+}
+
+/** A control as its handle alone when it is enabled and plain; otherwise
+ * the handle with only what is notable: disabled, a state Flutter reports,
+ * not hit-testable, a label the handle does not spell. */
+function compactControl(control) {
+  if (!isPlainObject(control) || typeof control.id !== 'string') return control;
+  const { id } = control;
+  const rest = without(control, (key, entry) => key === 'id' || key === 'instance' || key === 'rect' ||
+    entry === null || entry === undefined || (key === 'enabled' && entry === true) ||
+    (key === 'hitTestable' && entry === true) || (key === 'kind' && id.startsWith(`${entry}.`)) ||
+    (key === 'label' && labelInHandle(id, entry)));
+  return Object.keys(rest).length ? { id, ...rest } : id;
+}
+
+function compactScrollable(region) {
+  if (!isPlainObject(region)) return region;
+  return without(region, (key, entry) => entry === null || key === 'nestingDepth' || key === 'axisDirection' ||
+    (key === 'scopedId' && entry === region.id) ||
+    (['positionAvailable', 'metricsAvailable'].includes(key) && entry === true));
+}
+
+function compactView(view) {
+  if (!isPlainObject(view)) return view;
+  const out = {};
+  for (const [key, entry] of Object.entries(view)) {
+    if (compactViewDropped.has(key) || key === 'screen' || key === 'activeSurface') continue;
+    if (key === 'ok' && entry === true) continue;
+    if (key === 'idle' && entry === true) continue;
+    if (key === 'interactables' && Array.isArray(entry)) out[key] = entry.map(compactControl);
+    else if (key === 'scrollables' && Array.isArray(entry)) out[key] = entry.map(compactScrollable);
+    else if (key === 'keyboard' && isPlainObject(entry)) { if (entry.visible !== false) out[key] = entry; }
+    else if (key === 'rendering' && isPlainObject(entry)) {
+      // Active rendering is the input precondition; anything else keeps
+      // every rendering fact.
+      out[key] = entry.status === 'active' && entry.framesEnabled !== false ? { status: 'active' } : entry;
+    } else out[key] = entry;
+  }
+  return out;
+}
+
+/** The screen and active surface of [view], lifted for the first glance. */
+function compactLocation(view) {
+  if (!isPlainObject(view)) return {};
+  const surface = isPlainObject(view.activeSurface)
+    ? without(view.activeSurface, (key, entry) => entry === null || ['source', 'heuristicScore', 'instance'].includes(key) ||
+      (key === 'screen' && entry === view.screen))
+    : view.activeSurface;
+  return { ...(view.screen !== undefined ? { screen: view.screen } : {}),
+    ...(surface !== undefined ? { surface } : {}) };
+}
+
+function compactReceipt(receipt, settled) {
+  if (!isPlainObject(receipt) || receipt.ok !== true) return receipt;
+  return without(receipt, (key, entry) => compactReceiptDropped.has(key) ||
+    (key === 'identityStatus' && entry === 'validated') || (key === 'stable' && entry === true) ||
+    (key === 'delta' && settled));
+}
+
+/** One reply level (the top level, or a `scene`): ok, error, dispatch and
+ * the revision first, then the lifted screen and surface, `settle`, the
+ * rest, and the scene last. */
+function compactLevel(level, lift) {
+  const view = isPlainObject(level.view) ? level.view : isPlainObject(level.scene) ? level.scene.view : undefined;
+  const settled = isPlainObject(level.settle);
+  const out = {};
+  for (const key of ['ok', 'error', 'dispatch', 'actionId', 'viewRevision']) {
+    if (Object.hasOwn(level, key)) out[key] = level[key];
+  }
+  if (lift) Object.assign(out, compactLocation(view));
+  if (settled) out.settle = level.settle;
+  for (const [key, entry] of Object.entries(level)) {
+    if (Object.hasOwn(out, key) || key === 'scene' || compactSceneDropped.has(key)) continue;
+    if (key === 'type' && entry === 'ready') continue;
+    if (key === 'view') out.view = compactView(entry);
+    else if (key === 'result') out.result = compactReceipt(entry, settled);
+    else if ((key === 'taps' || key === 'steps') && Array.isArray(entry)) {
+      out[key] = entry.map(step => isPlainObject(step) && isPlainObject(step.result)
+        ? { ...step, result: compactReceipt(step.result, settled || isPlainObject(step.settle)) } : step);
+    } else out[key] = entry;
+  }
+  if (isPlainObject(level.scene)) {
+    const scene = compactLevel(level.scene, false);
+    if (scene.viewRevision === out.viewRevision) delete scene.viewRevision;
+    if (scene.ok === true) delete scene.ok;
+    out.scene = scene;
+  }
+  return out;
+}
+
+/** Drops null, empty lists and empty objects, except inside the fields
+ * that are read whole (an error's details, settle's before/after, typed
+ * values, a receipt that failed). */
+const compactKeptWhole = new Set(['error', 'structuredError', 'blockedBy', 'settle', 'fieldValues', 'previousLoss',
+  'dismissal', 'details']);
+function compactPrune(value) {
+  if (Array.isArray(value)) return value.map(compactPrune);
+  if (!isPlainObject(value)) return value;
+  const out = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const whole = compactKeptWhole.has(key) || (key === 'result' && isPlainObject(entry) && entry.ok !== true);
+    const kept = whole ? entry : compactPrune(entry);
+    if (kept === null || kept === undefined) continue;
+    if (Array.isArray(kept) && kept.length === 0 && !whole) continue;
+    if (isPlainObject(kept) && Object.keys(kept).length === 0 && !whole) continue;
+    out[key] = kept;
+  }
+  return out;
+}
+
+/** `call --compact`: the brief reply reshaped for reading without a parser.
+ * `ok`, `error`, `dispatch`, `viewRevision`, `screen` and `surface` come
+ * first, then `settle`; a plain enabled control is only its handle; scene
+ * bookkeeping, view descriptions and a successful receipt's protocol
+ * bookkeeping go; nulls and empty lists go. Failures, omissions
+ * (`omitted`, `omittedSections`, `interactablesOmitted`), safety fields
+ * (`actionable`, `inputBlockedReason`, `blockedBy`, `hand`, rendering
+ * status, `safetyEvidenceStatus`, `runtimeHealth`, `postcondition`,
+ * `systemDialog`, warnings, errors) and events stay; a failed receipt and
+ * an error stay whole. */
+export function compactResponse(value) {
+  const brief = briefResponse(value);
+  if (!isPlainObject(brief)) return brief;
+  return compactPrune(compactLevel(brief, true));
+}
+
+function replyFor(response, { brief = false, compact = false } = {}) {
+  return compact ? compactResponse(response) : brief ? briefResponse(response) : response;
+}
+
 function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -1124,6 +1294,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--foreground') options.foreground = true;
     else if (arg === '--brief') options.brief = true;
+    else if (arg === '--compact') options.compact = true;
     else if (arg === '--no-overlay') options.overlay = false;
     else if (['--app', '--socket', '--binary', '--interval-ms', '--max-items'].includes(arg)) {
       if (i + 1 >= argv.length) throw agentError('usage', `${arg} needs a value`);
@@ -1175,7 +1346,7 @@ async function callBridge(command, options, paths, method, json) {
       response = { ...response, error: { ...response.error, message: `${response.error.message} ` +
         'This bridge predates argv input and blocking watch: run stop, then serve again, or pass the JSON on stdin. Nothing was sent.' } };
     }
-    print(options.brief ? briefResponse(response) : response);
+    print(replyFor(response, options));
     return response.ok === true ? 0 : 1;
   } catch (error) {
     if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) {
@@ -1255,7 +1426,7 @@ async function main(argv) {
   if (!['serve', 'call', 'stop'].includes(command) || typeof options.app !== 'string' || !options.app ||
       (command === 'call' ? !method || positional.length > 3 : positional.length > 1)) {
     print(errorResponse(agentError('usage',
-      'Usage: agent_client.mjs serve|stop --app <name> [--socket <path>] | call --app <name> [--brief] <method> [json|-]')));
+      'Usage: agent_client.mjs serve|stop --app <name> [--socket <path>] | call --app <name> [--brief|--compact] <method> [json|-]')));
     return 2;
   }
   const paths = bridgePaths(options.app, options.socket);

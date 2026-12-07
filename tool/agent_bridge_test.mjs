@@ -43,7 +43,8 @@ function bridge(name, mode = 'ok') {
     run(['call', '--app', 'demo', '--socket', socket, method, ...(json === undefined ? [] : [json])], options);
   // The zsh client: same requests and replies without starting node.
   const fast = (method, json, options = {}) =>
-    run(['--app', 'demo', '--socket', socket, ...(options.brief ? ['--brief'] : []), method,
+    run(['--app', 'demo', '--socket', socket, ...(options.brief ? ['--brief'] : []),
+      ...(options.compact ? ['--compact'] : []), method,
       ...(json === undefined ? [] : [json])], { ...options, fast: true });
   const requests = () => existsSync(log)
     ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
@@ -233,6 +234,12 @@ test('scout-call drives the same bridge without node, with the same input checks
   assert.equal(scene.code, 0, JSON.stringify(scene.json));
   // ok comes first; brief is applied by the bridge.
   assert.equal(Object.keys(scene.json)[0], 'ok');
+  // compact too: the screen is lifted and a plain control is its handle.
+  const compact = await b.fast('observe', undefined, { compact: true });
+  assert.equal(compact.code, 0, JSON.stringify(compact.json));
+  assert.deepEqual([compact.json.screen, compact.json.view.interactables, compact.json.inputBlockedReason],
+    ['Home', ['btn.save'], undefined]);
+  assert.equal(compact.json.view.fieldValues['field.staff_code'].redacted, true);
   const acted = await b.fast('act', JSON.stringify({ viewRevision: scene.json.viewRevision,
     action: { method: 'tap', args: ['btn.save'] } }));
   assert.equal(acted.code, 0, JSON.stringify(acted.json));
