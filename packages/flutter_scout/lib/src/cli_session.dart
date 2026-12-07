@@ -2561,7 +2561,7 @@ extension _CliSession on FlutterScoutCli {
           'session': _sessionModeInfo(),
           'hotUpdate': await _hotUpdateCapability(recovered.uri),
           'runtimeObservation': runtimeObservation,
-          'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+          'lastHotUpdate': _lastHotUpdateWithOutcome(),
         };
       }
       final meta = _readSessionMeta();
@@ -2585,7 +2585,7 @@ extension _CliSession on FlutterScoutCli {
         'runtimeObservation': _unavailableRuntimeOperability(
           launching ? 'launch_in_progress' : 'vm_service_uri_unavailable',
         ),
-        'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+        'lastHotUpdate': _lastHotUpdateWithOutcome(),
         // Without --app, point at the named sessions that do exist here
         // instead of only recommending a fresh launch.
         if (FlutterScoutCli._sessionDirectoryOverride == null)
@@ -2614,7 +2614,7 @@ extension _CliSession on FlutterScoutCli {
         'session': _sessionModeInfo(),
         'hotUpdate': await _hotUpdateCapability(vmUri),
         'runtimeObservation': runtimeObservation,
-        'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+        'lastHotUpdate': _lastHotUpdateWithOutcome(),
       };
     }
     final refreshed = await _refreshStaleVmUri(staleUri: vmUri);
@@ -2639,7 +2639,7 @@ extension _CliSession on FlutterScoutCli {
         'session': _sessionModeInfo(),
         'hotUpdate': await _hotUpdateCapability(refreshed.uri),
         'runtimeObservation': runtimeObservation,
-        'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+        'lastHotUpdate': _lastHotUpdateWithOutcome(),
       };
     }
     // The VM service missed this check, but the exact owned run (or the
@@ -2658,7 +2658,7 @@ extension _CliSession on FlutterScoutCli {
         'runtimeObservation': _unavailableRuntimeOperability(
           'vm_service_not_answering',
         ),
-        'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+        'lastHotUpdate': _lastHotUpdateWithOutcome(),
         if (stale.error != null) 'reason': stale.error,
         'recovery':
             'The owned run is alive but its VM service did not answer. Run '
@@ -2678,7 +2678,7 @@ extension _CliSession on FlutterScoutCli {
       'runtimeObservation': _unavailableRuntimeOperability(
         'stale_vm_service_unreachable',
       ),
-      'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+      'lastHotUpdate': _lastHotUpdateWithOutcome(),
       if (stale.error != null) 'reason': stale.error,
     };
   }
@@ -2798,7 +2798,7 @@ extension _CliSession on FlutterScoutCli {
       if (_readDeviceInfo() != null) 'deviceInfo': _readDeviceInfo(),
       'appReachable': runtimeObservation['appReachability'] == 'reachable',
       'runtimeObservation': runtimeObservation,
-      'lastHotUpdate': _readSessionMeta()?['lastHotUpdate'],
+      'lastHotUpdate': _lastHotUpdateWithOutcome(),
       'headlessDrive': _headlessDriveReport(),
       'systemDialogs': ?await _systemDialogDoctor(),
       if (device == null || device.isEmpty || device == 'macos')

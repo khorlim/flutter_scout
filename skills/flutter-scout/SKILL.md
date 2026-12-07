@@ -571,7 +571,9 @@ restart, `disconnect` and observe again). Use reload
 for Dart changes; sourceVerification:mismatch is a failure. A rejected reload
 does not imply the app died: check status and preserve a reachable session.
 Follow `error.suggestedCommand` when present. After an `*_ack_timeout`, read
-`error.toolState`: never resend while it is `in_progress`.
+`error.toolState`: never resend while it is `in_progress`; run `status` and
+read `lastHotUpdate.pendingAcknowledgement.status` (`completed_late`,
+`rejected_late` or `still_pending`) to learn the outcome.
 Native/plugin/pubspec changes need a full launch. Read runtime output with
 `flutter-scout --app <task> logs --summary` (or `--last <n>`, `--contains
 <text>`), never by opening log files. Lifecycle and ownership

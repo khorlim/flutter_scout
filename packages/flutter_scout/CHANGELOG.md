@@ -1,5 +1,13 @@
 ## Unreleased
 
+- `reload` and `restart` keep waiting for Flutter's acknowledgement while the
+  Flutter tool still prints or uses CPU, up to 180 s in all; the 30 s
+  (restart) and 60 s (reload) limits now only end a wait with no progress. A
+  slow restart of a large macOS app timed out at 30 s while still working.
+- After an `*_ack_timeout`, `status` (and health/doctor) report the outcome
+  in `lastHotUpdate.pendingAcknowledgement.status`: `completed_late`,
+  `rejected_late`, `still_pending` or `unknown`, and the timeout's message
+  names that follow-up. The error adds `waitedSeconds` and `waitEnd`.
 - An agent connection that only observes or waits no longer halts with
   `agent_event_overflow` on a busy screen: unread plain view updates
   coalesce into the newest `view` event (`coalescedViews` counts the ones it

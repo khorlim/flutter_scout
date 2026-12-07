@@ -395,6 +395,35 @@ class FlutterScoutCli {
     };
   }
 
+  /// Test-only view of the acknowledgement wait past its quiet window. Each
+  /// check is (seconds since the signal, whether the tool printed since the
+  /// previous check, CPU seconds since the previous check); returns whether
+  /// the wait went on after each one.
+  List<bool> debugHotUpdateAckWaitDecisions({
+    required Duration quietWindow,
+    required List<(int, bool, double?)> checks,
+  }) {
+    final signal = DateTime.utc(2026);
+    final progress = _HotUpdateAckProgress(
+      quietWindow: quietWindow,
+      now: signal,
+    );
+    return <bool>[
+      for (final (seconds, printed, cpu) in checks)
+        progress.check(
+          now: signal.add(Duration(seconds: seconds)),
+          lastToolOutputAt: printed
+              ? signal.add(Duration(seconds: seconds, milliseconds: -1))
+              : null,
+          cpuSecondsSinceLastCheck: cpu,
+        ),
+    ];
+  }
+
+  /// Test-only bound of one acknowledgement wait.
+  Duration get debugHotUpdateAcknowledgementHardLimit =>
+      _hotUpdateAcknowledgementHardLimit;
+
   /// Test-only incremental acknowledgement scan. Each batch is ingested as one
   /// poll; returns the outcome (or null) plus the progress facts.
   Map<String, Object?> debugScanHotUpdateAcknowledgement(
