@@ -60,6 +60,7 @@
         "invalid_helper_envelope",
         "missing_mutation_capability",
         "mutation_response_generation_regressed",
+        "pointer_held_elsewhere",
         "runtime_transport_lost",
         "runtime_transport_timeout",
         "session_cleanup_incomplete",
@@ -991,6 +992,10 @@
     "permission_service_unsupported": {
       "meaning": "The platform cannot pre-grant that permission service; nothing changed. Answer its prompt with system-tap or ask the user.",
       "family": "request_rejected"
+    },
+    "pointer_held_elsewhere": {
+      "meaning": "A pointer Scout did not send is held down and drags the scrollable holding the target, so Flutter ignores pointers to it until that pointer lifts; nothing was sent. details.heldBy names the pointer.",
+      "family": "resolution_or_observation"
     },
     "previous_runner_cleanup_unverified": {
       "family": "lifecycle",

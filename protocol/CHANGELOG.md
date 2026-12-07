@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Additive, helper wire protocol unchanged at 15: while a pointer Scout did
+  not send drags a scrollable, its content stays in the scene
+  (`hitTestable: false`) instead of vanishing, and a target in it is refused
+  with the new stable code `pointer_held_elsewhere` (`details.heldBy`:
+  `pointer`, `by: scroll_drag`, `scrollable`, `scrollableRect`), nothing
+  sent. Any other target refusal while such a pointer is down adds
+  `details.heldPointers` and says so in its message.
 - Additive, helper wire protocol unchanged at 15: `pointFreshnessV1` and the
   optional `freshPoint` mutation metadata. An agent coordinate tap decided on
   an older view revision dispatches when the rest of the scene passes the

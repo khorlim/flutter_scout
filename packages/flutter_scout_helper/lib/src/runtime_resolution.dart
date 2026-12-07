@@ -18,7 +18,11 @@ enum _TargetSafety { mutate, focusedEditable, observeVisible, identify }
 
 /// An ancestor that keeps pointer input from a control.
 class _PointerBlock {
-  const _PointerBlock(this.widget, {required this.navigatorOwned});
+  const _PointerBlock(
+    this.widget, {
+    required this.navigatorOwned,
+    this.heldGate,
+  });
 
   /// `AbsorbPointer` (takes the pointer itself) or `IgnorePointer` (lets it
   /// pass to whatever lies below).
@@ -28,7 +32,15 @@ class _PointerBlock {
   /// frames until the app's next frame.
   final bool navigatorOwned;
 
-  String get reason => navigatorOwned
+  /// A Scrollable's own gate, shut while a pointer Scout did not send drags
+  /// the Scrollable.
+  final _HeldScrollGate? heldGate;
+
+  String get reason => heldGate != null
+      ? 'The scrollable holding the control is being dragged by '
+            '${heldGate!.pointer.summary}; Flutter ignores pointers to its '
+            'content until that pointer lifts.'
+      : navigatorOwned
       ? 'The Navigator absorbs pointer input after a navigation made between '
             'frames, until the app renders its next frame.'
       : widget == 'AbsorbPointer'
@@ -38,6 +50,8 @@ class _PointerBlock {
   Map<String, Object?> toJson() => {
     'widget': widget,
     if (navigatorOwned) 'owner': 'Navigator',
+    if (heldGate != null) 'owner': 'Scrollable',
+    if (heldGate != null) 'heldPointer': heldGate!.pointer.pointer,
   };
 }
 
@@ -686,7 +700,13 @@ extension _RuntimeResolution on FlutterScoutRuntime {
       } else {
         continue;
       }
-      return _PointerBlock(widget, navigatorOwned: _ownedByNavigator(current));
+      return _PointerBlock(
+        widget,
+        navigatorOwned: _ownedByNavigator(current),
+        heldGate: current is RenderIgnorePointer
+            ? _heldScrollGateForRender(current)
+            : null,
+      );
     }
     return null;
   }
@@ -1108,13 +1128,17 @@ extension _RuntimeResolution on FlutterScoutRuntime {
     _TargetResolution resolution,
   ) {
     final status = resolution.status;
-    final code = switch (status) {
-      _TargetResolutionStatus.ambiguous => 'target_ambiguous',
-      _TargetResolutionStatus.stale => 'stale_target',
-      _TargetResolutionStatus.hidden => 'target_not_visible',
-      _TargetResolutionStatus.disabled => 'target_disabled',
-      _ => 'target_not_found',
-    };
+    final heldGate = resolution.inputBlockedBy?.heldGate;
+    final heldPointers = _heldPointerFacts(resolution.snapshot);
+    final code = heldGate != null
+        ? 'pointer_held_elsewhere'
+        : switch (status) {
+            _TargetResolutionStatus.ambiguous => 'target_ambiguous',
+            _TargetResolutionStatus.stale => 'stale_target',
+            _TargetResolutionStatus.hidden => 'target_not_visible',
+            _TargetResolutionStatus.disabled => 'target_disabled',
+            _ => 'target_not_found',
+          };
     final legacyReason = switch (status) {
       _TargetResolutionStatus.wrongSurface ||
       _TargetResolutionStatus.notHitTestable ||
@@ -1123,11 +1147,24 @@ extension _RuntimeResolution on FlutterScoutRuntime {
     };
     final coveredEditor = _coveredEditorSuggestion(resolution);
     final reveal = _revealSuggestion(resolution);
+    var message =
+        resolution.reason ?? 'Target resolution failed: ${status.name}.';
+    // Held pointers are reported as facts beside any other refusal: the app
+    // may be mid-gesture, and the agent should know a finger is down.
+    if (heldGate == null && _heldPointers.isNotEmpty) {
+      message =
+          '$message While resolving, '
+          '${_heldPointers.values.first.summary} was held down'
+          '${_heldPointers.length > 1 ? ' (with ${_heldPointers.length - 1} more)' : ''}.';
+    }
     return _fail(
       code,
-      resolution.reason ?? 'Target resolution failed: ${status.name}.',
+      message,
       extra: {
         'reason': legacyReason,
+        if (heldGate != null)
+          'heldBy': _heldScrollGateJson(heldGate, resolution.snapshot),
+        if (heldPointers.isNotEmpty) 'heldPointers': heldPointers,
         'resolution': resolution.toJson(),
         if (resolution.node != null) 'target': resolution.node!.toJson(),
         if (resolution.snapshot.activeSurface != null)

@@ -40,6 +40,7 @@ part 'runtime_switch_labels.dart';
 part 'runtime_input_work.dart';
 part 'runtime_painted_state.dart';
 part 'runtime_internals.dart';
+part 'runtime_held_pointers.dart';
 part 'runtime_recorder.dart';
 
 /// Protocol version reported in every helper response, so the CLI can tell
@@ -159,7 +160,10 @@ class FlutterScoutRuntime {
   final Stopwatch _renderingClock = Stopwatch()..start();
   int _completedFrameworkFrames = 0;
   int? _lastFrameworkFrameAt;
-  int _nextSyntheticPointer = 1000000;
+  int _nextSyntheticPointer = _syntheticPointerBase;
+  // Pointers the platform holds down (not Scout's), keyed by pointer id.
+  final Map<int, _HeldPointer> _heldPointers = <int, _HeldPointer>{};
+  bool _heldPointerRouteInstalled = false;
   int _nextAnnotationId = 1;
   int _annotationHandoffSeq = 0;
   // Logical bounds currently being rasterised. The overlay omits its chrome
@@ -302,6 +306,7 @@ class FlutterScoutRuntime {
     _registerExtension('ext.flutter_scout.record', _handleRecord);
     _registerExtension('ext.flutter_scout.agentOverlay', _handleAgentOverlay);
     _installRecorderRoute();
+    _installHeldPointerRoute();
     _broadcastVmUri();
     _reconcileAnnotationOverlay();
     _drivingOverlay.attachedNotifier.addListener(_reconcileAnnotationOverlay);
