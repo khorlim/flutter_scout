@@ -178,13 +178,40 @@ is the helper's own observation. When the helper cannot provide one, Scout
 does not wait longer and `timing.stabilityObservation` is `unavailable`.
 Source verification still runs.
 
-- `reload_rejected`: `error.message` includes Flutter's full reason, and
-  `error.rejectionDetails` lists its lines. `error.suggestedCommand: "restart"`
-  means Flutter said a hot restart is required (for example, a changed field
-  type). Compile errors carry `compilerDiagnostics` instead; fix the code.
+The final response's top-level `ok` is the outcome, and a failed update exits
+non-zero. A response never nests `ok:true` inside a failure: the Flutter
+acknowledgement reports `acknowledgement.status` (`acknowledged`, `rejected`,
+`timed_out`), and heartbeats carry no `ok`. Flutter prints
+`Restarted application in ...` even after a restart it rejected; Scout does
+not count that line as success.
+
+- `reload_rejected` / `restart_rejected`: Flutter refused the update and the
+  app still runs the previous code (`error.appState:
+  previous_code_still_running`). `error.message` starts with that fact and
+  then Flutter's first error. `error.rejectionDetails` lists a VM rejection's
+  lines; `error.suggestedCommand: "restart"` means Flutter said a hot restart
+  is required (for example, a changed field type). Compile errors carry
+  `error.compilerDiagnostics`. `error.failureCause.kind` says what to do:
+  - `dart_compile_error`: fix the code, then repeat the command.
+  - `repeated_compile_error`: the same compile error as the previous rejected
+    update in this run. If the code is already fixed on disk (`dart analyze`
+    is clean), the Flutter tool's incremental compiler is out of sync.
+  - `stale_flutter_compiler`: proven out of sync. The compiler says a member
+    or type is missing, but the declaring file on disk has it
+    (`failureCause.evidence[].declaredIn`). This happens when a file changed
+    while the tool compiled it. Every reload and restart in this run fails
+    the same way.
+  - `flutter_tool_rejected`: a VM rejection; follow `suggestedCommand`.
+
+  For the last three, `error.nextSteps` gives the exact
+  `flutter-scout --app <name> launch --replace --device <id> --project <path>`
+  command. Scout never relaunches on its own: a relaunch rebuilds the app
+  and loses its state, so run it when that is acceptable.
 - `reload_source_mismatch` / `restart_source_mismatch`: `error.mismatchedFiles`
   lists the project-relative Dart files the VM still runs differently. Save
-  them and repeat the command; if a reload mismatch persists, restart.
+  them (another process may be mid-edit) and repeat the command; if a reload
+  mismatch persists, restart, and if that persists too, relaunch with
+  `launch --replace`.
 - `reload_ack_timeout` / `restart_ack_timeout`: Scout waits for Flutter's
   acknowledgement while the Flutter tool shows progress (new output or CPU),
   and stops after 30 s (restart) or 60 s (reload) without progress, or at

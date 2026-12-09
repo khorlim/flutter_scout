@@ -97,9 +97,10 @@ fails with `unknown_parameter` and lists that command's valid options.
 
 - With `--single-json`, stdout holds exactly one line: the final envelope
   (`messageType:"response"`). Progress goes to stderr.
-- Without it, stdout is JSONL. Every `messageType:"heartbeat"` line carries
-  `ok:true` by contract while the command is still running; it is progress,
-  not an outcome. Read only the `messageType:"response"` line for success.
+- Without it, stdout is JSONL. `messageType:"heartbeat"` and `"warning"`
+  lines are progress, not outcomes, and carry no `ok` field. Read only the
+  `messageType:"response"` line for success: its `ok` is the outcome, and
+  the exit code is non-zero when it is `false`.
 - Envelope keys lead with `messageType`, `ok`, `commandName`, `error` (on
   failure) and `result`; bulky `timings`, `payloadBounds` and `capabilities`
   come last, so read fields by name instead of truncating output by bytes.

@@ -597,7 +597,16 @@ platform's reduce-motion setting is also respected).
 Close the agent connection before reload/restart, then reconnect (bridge:
 `disconnect`, reload, then `observe`; if a scene shows `hand.halted` after a
 restart, `disconnect` and observe again). Use reload
-for Dart changes; sourceVerification:mismatch is a failure. A rejected reload
+for Dart changes. Judge the update only by the final response's top-level
+`ok` (the `messageType:"response"` line; the exit code is non-zero on failure),
+never by the first `"ok"` a grep finds. On `ok:false` the app still runs the
+previous code: do not report it as updated. `reload_rejected` /
+`restart_rejected` mean Flutter refused the update (compile error or VM
+rejection); read `error.failureCause.kind` and follow `error.nextSteps`. A
+`stale_flutter_compiler` or `repeated_compile_error` cause (the compiler
+rejects code that is fine on disk) is fixed only by a relaunch with
+`launch --replace`; retrying reload/restart in that run fails the same way.
+sourceVerification:mismatch is a failure. A rejected reload
 does not imply the app died: check status and preserve a reachable session.
 Follow `error.suggestedCommand` when present. After an `*_ack_timeout`, read
 `error.toolState`: never resend while it is `in_progress`; run `status` and

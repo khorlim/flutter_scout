@@ -1,6 +1,5 @@
 {
   "messageType": "heartbeat",
-  "ok": true,
   "schemaVersion": 1,
   "protocolVersion": 15,
   "protocolRange": {

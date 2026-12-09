@@ -1982,11 +1982,13 @@ extension _CliResults on FlutterScoutCli {
       'signal': signal.toString(),
       'fullRestart': '$fullRestart',
     },
-    dispatch: () => _performHotUpdate(
-      action: action,
-      signal: signal,
-      fullRestart: fullRestart,
-    ),
+    dispatch: () =>
+        FlutterScoutCli.debugHotUpdateDispatchOverride?.call(this, action) ??
+        _performHotUpdate(
+          action: action,
+          signal: signal,
+          fullRestart: fullRestart,
+        ),
     classifyDispatch: _classifyHotUpdateDispatch,
   );
 
@@ -2141,13 +2143,10 @@ extension _CliResults on FlutterScoutCli {
         final rejected = acknowledgement['rejected'] == true;
         final Map<String, Object?> error;
         if (rejected) {
-          error = <String, Object?>{
-            'code': '${action}_rejected',
-            'message': acknowledgement['message'],
-            'reason': ?acknowledgement['reason'],
-            'rejectionDetails': ?acknowledgement['rejectionDetails'],
-            'suggestedCommand': ?acknowledgement['suggestedCommand'],
-          };
+          error = _hotUpdateRejectedError(
+            action: action,
+            acknowledgement: acknowledgement,
+          );
         } else {
           final toolAlive = await _matchesOwnedFlutterRun(pid, sessionMeta);
           final runtimeAfter = afterFailure?['runtimeInstanceId']?.toString();
@@ -2188,7 +2187,7 @@ extension _CliResults on FlutterScoutCli {
             postAckStableMs: null,
             totalMs: elapsedMs,
           ),
-          'acknowledgement': acknowledgement,
+          'acknowledgement': _publicHotUpdateAcknowledgement(acknowledgement),
           'previousHotUpdate': ?previousHotUpdate,
           'error': error,
           'dispatch': 'dispatched',
@@ -2254,7 +2253,7 @@ extension _CliResults on FlutterScoutCli {
               ? 'unavailable'
               : stability['state']?.toString(),
         ),
-        'acknowledgement': acknowledgement,
+        'acknowledgement': _publicHotUpdateAcknowledgement(acknowledgement),
         'previousHotUpdate': ?previousHotUpdate,
         if (previousStillPending) 'acknowledgementMayBelongToPrevious': true,
         'sourceVerification': sourceVerification,
@@ -3216,6 +3215,9 @@ Map<String, Object?>? _hotUpdateFailureAcknowledgementFromLines({
     for (var index = compilerErrorIndex; index < endIndex; index++) {
       final line = _stripFlutterToolLogMetadata(sanitized[index]);
       if (line.trim().isEmpty) continue;
+      // Flutter prints "Restarted application in ..." even after a restart
+      // it rejected. It ends the diagnostics; it is not one of them.
+      if (_hotUpdatePhaseLinePattern.hasMatch(line.trim())) break;
       final separatorCharacters = diagnosticLines.isEmpty ? 0 : 1;
       final remaining =
           _maxHotUpdateCompilerDiagnosticCharacters -
@@ -3400,6 +3402,23 @@ Map<String, Object?> _hotUpdateAckTimeoutDiagnosis({
   };
 }
 
+/// The acknowledgement as a response shows it. Its outcome is a `status`
+/// word, never a nested `ok`, so a failed update's response holds no
+/// `ok:true` that a reader could take for the command's outcome.
+Map<String, Object?> _publicHotUpdateAcknowledgement(
+  Map<String, Object?> acknowledgement,
+) => <String, Object?>{
+  'status': acknowledgement['ok'] == true
+      ? 'acknowledged'
+      : acknowledgement['rejected'] == true
+      ? 'rejected'
+      : acknowledgement['timedOut'] == true
+      ? 'timed_out'
+      : 'not_acknowledged',
+  for (final entry in acknowledgement.entries)
+    if (entry.key != 'ok') entry.key: entry.value,
+};
+
 Map<String, Object?> _hotUpdateSourceMismatchError(
   String action,
   Map<String, Object?> verification,
@@ -3426,7 +3445,7 @@ Map<String, Object?> _hotUpdateSourceMismatchError(
       if (action == 'reload')
         'If the mismatch persists, run restart'
       else
-        'If the mismatch persists, run stop --clear-session and relaunch',
+        'If the mismatch persists, relaunch with launch --replace (app state is lost)',
     ],
   };
 }

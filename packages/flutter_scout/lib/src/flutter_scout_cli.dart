@@ -39,6 +39,7 @@ part 'cli_protocol.dart';
 part 'cli_response.dart';
 part 'cli_operability.dart';
 part 'cli_results.dart';
+part 'cli_hot_update_failure.dart';
 part 'cli_timings.dart';
 part 'cli_json_output.dart';
 part 'cli_secret_ingress.dart';
@@ -70,6 +71,15 @@ class FlutterScoutCli {
   static void Function()? debugEventProjectionDiskLoadHook;
   static void Function()? debugRetentionRegistryWriteHook;
   static void Function(String path)? debugLogReadValidationHook;
+
+  /// Test-only replacement for the native hot-update dispatch, so a test can
+  /// drive a reload/restart outcome through the real response pipeline
+  /// without a Flutter run. Never set in production.
+  static Future<Map<String, dynamic>> Function(
+    FlutterScoutCli cli,
+    String action,
+  )?
+  debugHotUpdateDispatchOverride;
   String? _activeCommandId;
   String? _activeCommandName;
   Stopwatch? _activeCommandStopwatch;
@@ -480,6 +490,23 @@ class FlutterScoutCli {
   );
 
   /// Test-only view of the source-mismatch error.
+  /// Test-only view of the error a rejected reload/restart reports.
+  Map<String, Object?> debugHotUpdateRejectedError(
+    String action,
+    Map<String, Object?> acknowledgement,
+  ) =>
+      _hotUpdateRejectedError(action: action, acknowledgement: acknowledgement);
+
+  /// Test-only view of the acknowledgement as a response shows it.
+  Map<String, Object?> debugPublicHotUpdateAcknowledgement(
+    Map<String, Object?> acknowledgement,
+  ) => _publicHotUpdateAcknowledgement(acknowledgement);
+
+  /// Test-only: records a hot-update outcome as the command does.
+  Map<String, dynamic> debugPersistHotUpdateOperability(
+    Map<String, dynamic> result,
+  ) => _persistHotUpdateOperability(result);
+
   Map<String, Object?> debugHotUpdateSourceMismatchError(
     String action,
     Map<String, Object?> verification,

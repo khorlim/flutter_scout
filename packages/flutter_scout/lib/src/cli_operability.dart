@@ -926,6 +926,12 @@ extension _CliOperability on FlutterScoutCli {
           'runtimeInstanceId': after?['runtimeInstanceId'],
           'stateGeneration': after?['stateGeneration'],
           'sourceVerification': safeSource,
+          'errorCode': ?_operabilityMap(result['error'])?['code'],
+          // Lets the next rejection tell a repeated compile error, the sign
+          // of a Flutter tool compiler that no longer matches the disk.
+          'compileErrorSignature': ?_operabilityMap(
+            result['error'],
+          )?['compileErrorSignature'],
           // The next reload or restart checks whether this acknowledgement
           // arrived late, so a retry is not mistaken for the original.
           'pendingAcknowledgement': ?_pendingHotUpdateAcknowledgement(result),

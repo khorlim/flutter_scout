@@ -10,6 +10,10 @@ const int _maxCliCollectionEntries = 1024;
 const int _maxCliPayloadDepth = 24;
 const int _cliEnvelopeReservedEntries = 64;
 
+/// Message types that report progress or a warning, never an outcome. They
+/// carry no `ok` field.
+const Set<String> _cliNonOutcomeMessageTypes = <String>{'heartbeat', 'warning'};
+
 const Set<String> _cliEnvelopeMetadataKeys = <String>{
   'messageType',
   'ok',
@@ -280,6 +284,12 @@ extension _CliResponse on FlutterScoutCli {
         'truncationCount': finalBounded.truncationCount,
         'safetyDisposition': 'failed_closed',
       };
+    }
+    // Progress and warning records are not outcomes. Without an `ok` field,
+    // the first `ok` in a command's combined stdout+stderr is always the
+    // final response's real outcome, never a heartbeat's.
+    if (_cliNonOutcomeMessageTypes.contains(output['messageType'])) {
+      output.remove('ok');
     }
     return output;
   }
