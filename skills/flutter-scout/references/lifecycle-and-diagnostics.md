@@ -150,6 +150,19 @@ Attach-only sessions can inspect and use VM-service reload, but hot restart
 requires a Scout-owned Flutter process. A changed native plugin, asset pipeline,
 build setting, or pubspec requires relaunch.
 
+After a merge or branch switch that deletes asset files, relaunch the app
+instead of hot reloading or restarting. Until
+[flutter/flutter#196907](https://github.com/flutter/flutter/issues/196907) is
+fixed in stable, a reload or restart that cannot upload a missing asset makes
+the Flutter tool retry forever, opening hundreds of connections a second to the
+app's debug service. Within seconds every local port on the Mac is used, and
+all networking fails (`EADDRNOTAVAIL`, browser `ERR_ADDRESS_INVALID`) until that
+Flutter tool exits. Signs: `restart_timeout` or a failed reload, plus
+`Could not update files on device: PathNotFoundException` in `logs`. Stop the
+session at once (`stop --clear-session`, or end its `flutter attach` /
+`flutter run` process), then relaunch with `ensure`. Networking recovers about
+30 s later.
+
 A rejected reload does not mean the app died. Check `status`, reuse/repair the
 same named session, and reserve `stop --clear-session` plus relaunch for a dead
 run or a rebuild-requiring change.
